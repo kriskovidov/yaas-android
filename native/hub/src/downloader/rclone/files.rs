@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use rinf::RustSignal;
 use tokio::fs;
 use tokio_util::sync::CancellationToken;
@@ -23,6 +23,135 @@ fn is_zip_url(value: &str) -> bool {
     path.ends_with(".zip")
 }
 
+#[cfg(target_os = "android")]
+fn bundled_android_rclone_path() -> Result<Option<PathBuf>> {
+    if let Some(native_dir) = crate::utils::get_android_native_lib_dir() {
+        let p = native_dir.join("librclone.so");
+        if p.is_file() {
+            info!(path = %p.display(), "Found bundled Android rclone library in native lib dir");
+            return Ok(Some(p));
+        }
+    }
+
+    if let Ok(maps) = std::fs::read_to_string("/proc/self/maps") {
+        for line in maps.lines() {
+            let Some(mapped_path) = line.split_whitespace().last() else {
+                continue;
+            };
+
+            if mapped_path.ends_with("/librclone.so") {
+                let path = PathBuf::from(mapped_path);
+                if path.is_file() {
+                    info!(
+                        path = %path.display(),
+                        "Found bundled Android rclone library"
+                    );
+                    return Ok(Some(path));
+                }
+            }
+        }
+    } else {
+        debug!("Could not read /proc/self/maps");
+    }
+
+    let fallback_paths = [
+        PathBuf::from("/data/data/com.yaas.android/lib/librclone.so"),
+        PathBuf::from("/data/user/0/com.yaas.android/lib/librclone.so"),
+        PathBuf::from("/data/app/lib/librclone.so"),
+        PathBuf::from("/data/local/tmp/librclone.so"),
+    ];
+
+    for path in fallback_paths {
+        if path.is_file() {
+            info!(
+                path = %path.display(),
+                "Found bundled Android rclone in fallback location"
+            );
+            return Ok(Some(path));
+        }
+    }
+
+    Ok(None)
+}
+
+#[cfg(target_os = "android")]
+async fn prepare_android_rclone_files(
+    cache_dir: &Path,
+    cfg: &FfaConfig,
+    cancel: &CancellationToken,
+) -> Result<(PathBuf, PathBuf)> {
+    ensure!(!cancel.is_cancelled(), "Downloader initialization cancelled");
+
+    let config_source = cfg.rclone_config_path.as_str();
+    let conf_dst = cache_dir.join("rclone.conf");
+    let client = build_http_client()?;
+
+    if is_http_url(config_source) {
+        ensure_remote_file(
+            &client,
+            config_source,
+            &conf_dst,
+            cache_dir,
+            false,
+            "rclone config",
+            cancel,
+        )
+        .await?;
+    }
+
+    let final_conf = if is_http_url(config_source) { conf_dst } else { PathBuf::from(config_source) };
+
+    if let Some(bin_path) = bundled_android_rclone_path()? {
+        info!(path = %bin_path.display(), "Using APK-bundled Android rclone library");
+        return Ok((bin_path, final_conf));
+    }
+
+    if let Ok(resolved) = crate::utils::resolve_binary_path(None, "rclone") {
+        return Ok((resolved, final_conf));
+    }
+
+    if let Ok(bin_source) = cfg.rclone_path.resolve_for_current_platform() {
+        if is_http_url(&bin_source) {
+            let bin_dst = cache_dir.join("rclone");
+            let download_res = if is_zip_url(&bin_source) {
+                ensure_remote_rclone_from_zip(&client, &bin_source, cache_dir, &bin_dst, cancel).await
+            } else {
+                ensure_remote_file(
+                    &client,
+                    &bin_source,
+                    &bin_dst,
+                    cache_dir,
+                    true,
+                    "rclone binary",
+                    cancel,
+                )
+                .await
+            };
+
+            if download_res.is_ok() && bin_dst.exists() {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    if let Ok(meta) = tokio::fs::metadata(&bin_dst).await {
+                        let mut perms = meta.permissions();
+                        perms.set_mode(0o755);
+                        let _ = tokio::fs::set_permissions(&bin_dst, perms).await;
+                    }
+                }
+
+                if let Ok(check) = tokio::process::Command::new(&bin_dst).arg("version").output().await {
+                    if check.status.success() {
+                        info!(path = %bin_dst.display(), "Using downloaded custom repository rclone binary");
+                        return Ok((bin_dst, final_conf));
+                    }
+                }
+            }
+        }
+    }
+
+    bail!("Failed to resolve or initialize rclone binary on Android")
+}
+
 #[instrument(skip(cache_dir, cfg), fields(cache_dir = %cache_dir.display()))]
 pub(crate) async fn prepare_rclone_files(
     cache_dir: &Path,
@@ -30,47 +159,56 @@ pub(crate) async fn prepare_rclone_files(
     cancel: &CancellationToken,
 ) -> Result<(PathBuf, PathBuf)> {
     ensure!(!cancel.is_cancelled(), "Downloader initialization cancelled");
-    let bin_source = cfg.rclone_path.resolve_for_current_platform()?;
-    let config_source = cfg.rclone_config_path.as_str();
 
-    // Validation guarantees both sources are URLs or both are local.
-    if !is_http_url(&bin_source) {
-        info!("Using local rclone binary and config");
-        return Ok((PathBuf::from(bin_source), PathBuf::from(config_source)));
+    #[cfg(target_os = "android")]
+    {
+        return prepare_android_rclone_files(cache_dir, cfg, cancel).await;
     }
 
-    let bin_dst = cache_dir.join(if cfg!(windows) { "rclone.exe" } else { "rclone" });
-    let conf_dst = cache_dir.join("rclone.conf");
+    #[cfg(not(target_os = "android"))]
+    {
+        let bin_source = cfg.rclone_path.resolve_for_current_platform()?;
+        let config_source = cfg.rclone_config_path.as_str();
 
-    let client = build_http_client()?;
+        // Validation guarantees both sources are URLs or both are local.
+        if !is_http_url(&bin_source) {
+            info!("Using local rclone binary and config");
+            return Ok((PathBuf::from(bin_source), PathBuf::from(config_source)));
+        }
 
-    ensure_remote_file(
-        &client,
-        config_source,
-        &conf_dst,
-        cache_dir,
-        false,
-        "rclone config",
-        cancel,
-    )
-    .await?;
+        let bin_dst = cache_dir.join(if cfg!(windows) { "rclone.exe" } else { "rclone" });
+        let conf_dst = cache_dir.join("rclone.conf");
 
-    if is_zip_url(&bin_source) {
-        ensure_remote_rclone_from_zip(&client, &bin_source, cache_dir, &bin_dst, cancel).await?;
-    } else {
+        let client = build_http_client()?;
+
         ensure_remote_file(
             &client,
-            &bin_source,
-            &bin_dst,
+            config_source,
+            &conf_dst,
             cache_dir,
-            true,
-            "rclone binary",
+            false,
+            "rclone config",
             cancel,
         )
         .await?;
-    }
 
-    Ok((bin_dst, conf_dst))
+        if is_zip_url(&bin_source) {
+            ensure_remote_rclone_from_zip(&client, &bin_source, cache_dir, &bin_dst, cancel).await?;
+        } else {
+            ensure_remote_file(
+                &client,
+                &bin_source,
+                &bin_dst,
+                cache_dir,
+                true,
+                "rclone binary",
+                cancel,
+            )
+            .await?;
+        }
+
+        Ok((bin_dst, conf_dst))
+    }
 }
 
 fn init_progress(bytes: u64, total: Option<u64>) {
@@ -80,7 +218,7 @@ fn init_progress(bytes: u64, total: Option<u64>) {
 fn build_http_client() -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
         .user_agent(crate::USER_AGENT)
-        .connect_timeout(Duration::from_secs(10))
+        .connect_timeout(Duration::from_secs(30))
         .timeout(Duration::from_secs(300))
         .build()?)
 }

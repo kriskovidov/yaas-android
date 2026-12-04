@@ -6,6 +6,7 @@ import '../../src/bindings/bindings.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../utils/sideload_utils.dart';
+import '../../utils/android_service.dart';
 import '../../src/l10n/app_localizations.dart';
 import '../../providers/device_state.dart';
 import '../../utils/utils.dart';
@@ -51,6 +52,7 @@ class _BackupsScreenState extends State<BackupsScreen> {
           onPressed: _openBackupsRoot,
           icon: const Icon(Icons.folder_open),
         ),
+        if (MediaQuery.sizeOf(context).width < 680) const Spacer(),
         IconButton(
           tooltip: l10n.refresh,
           onPressed: _refresh,
@@ -63,15 +65,21 @@ class _BackupsScreenState extends State<BackupsScreen> {
               ? Center(child: Text(_error!))
               : _entries.isEmpty
                   ? Center(child: Text(l10n.noBackupsFound))
-                  : ListView.builder(
-                      padding: _listPadding,
-                      itemCount: _entries.length,
-                      itemBuilder: (context, index) => _BackupTile(
-                        entry: _entries[index],
-                        onRestore: () =>
-                            SideloadUtils.restoreBackup(_entries[index].path),
-                        onOpenFolder: () => _openFolder(_entries[index].path),
-                        onDelete: () => _confirmAndDelete(_entries[index]),
+                  : ClipRect(
+                      child: RefreshIndicator(
+                        onRefresh: _refresh,
+                        child: ListView.builder(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: _listPadding,
+                          itemCount: _entries.length,
+                          itemBuilder: (context, index) => _BackupTile(
+                            entry: _entries[index],
+                            onRestore: () =>
+                                SideloadUtils.restoreBackup(_entries[index].path),
+                            onOpenFolder: () => _openFolder(_entries[index].path),
+                            onDelete: () => _confirmAndDelete(_entries[index]),
+                          ),
+                        ),
                       ),
                     ),
     );
@@ -96,7 +104,17 @@ class _BackupsScreenState extends State<BackupsScreen> {
 
   Future<void> _openFolder(String folderPath) async {
     try {
-      if (Platform.isLinux) {
+      if (Platform.isAndroid) {
+        final res = await AndroidService.openFolder(folderPath);
+        if (res['success'] != true && mounted) {
+          final l10n = AppLocalizations.of(context);
+          SideloadUtils.showInfoToast(
+            context,
+            'Бэкап',
+            l10n.folderPathCopied,
+          );
+        }
+      } else if (Platform.isLinux) {
         await Process.run('xdg-open', [folderPath]);
       } else if (Platform.isMacOS) {
         await Process.run('open', [folderPath]);
@@ -175,10 +193,70 @@ class _BackupTile extends StatelessWidget {
     );
     final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
 
+    final isCompact = MediaQuery.sizeOf(context).width < 680;
     return Card(
-      margin: _cardMargin,
+      margin: isCompact
+          ? const EdgeInsets.symmetric(horizontal: 12, vertical: 3)
+          : _cardMargin,
       child: LayoutBuilder(
         builder: (context, constraints) {
+          if (isCompact) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 10, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Padding(
+                        padding: EdgeInsets.only(top: 2),
+                        child: Icon(Icons.archive_outlined, size: 20),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              entry.name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            if (metadata.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(
+                                metadata,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: metadataStyle?.copyWith(fontSize: 12),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 4,
+                    children: [dateText, sizeText],
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      _buildActions(context, l10n),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          }
           final showColumns = constraints.maxWidth >= 1000 * textScale;
           return Padding(
             padding: _cardPadding,

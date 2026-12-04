@@ -1107,14 +1107,14 @@ class AppLocalizationsRu extends AppLocalizations {
   }
 
   @override
-  String get downloadToComputer => 'Скачать на компьютер';
+  String get downloadToComputer => 'Скачать';
 
   @override
-  String get downloadAndInstall => 'Скачать и установить на устройство';
+  String get downloadAndInstall => 'Скачать и установить';
 
   @override
   String get downloadAndInstallNotConnected =>
-      'Скачать и установить на устройство (не подключено)';
+      'Скачать и установить (не подключено)';
 
   @override
   String get cloudStatusInstalled => 'Установлено';

@@ -313,8 +313,9 @@ class _ManageAppsScreenState extends State<ManageAppsScreen> {
 
   Widget _buildUpdatesFirstChip() {
     final l10n = AppLocalizations.of(context);
+    final isCompact = MediaQuery.sizeOf(context).width < 680;
     return FilterChip(
-      label: Text(l10n.showUpdatesFirst),
+      label: Text(isCompact ? 'Обновления' : l10n.showUpdatesFirst),
       selected: _updatesFirst,
       avatar: Icon(
         _updatesFirst ? Icons.check_box : Icons.check_box_outline_blank,
@@ -351,13 +352,27 @@ class _ManageAppsScreenState extends State<ManageAppsScreen> {
   }
 
   Widget _buildDetailsRow(String label, String value, bool copyable) {
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      spacing: 12,
-      children: [
-        Text(label),
-        copyable ? buildCopyableText(context, value) : Text(value),
-      ],
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 12,
+        children: [
+          Text(label),
+          Flexible(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: copyable
+                  ? buildCopyableText(
+                      context,
+                      value,
+                    )
+                  : Text(value, textAlign: TextAlign.end),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -715,8 +730,18 @@ class _ManageAppsScreenState extends State<ManageAppsScreen> {
       );
     }
 
-    return ListView.builder(
-      controller: _scrollControllers[_selectedCategory],
+    return ClipRect(
+      child: RefreshIndicator(
+        onRefresh: () async {
+          const AdbRequest(
+            command: AdbCommandRefreshPackages(),
+            commandKey: 'refresh-packages',
+          ).sendSignalToRust();
+          await Future.delayed(const Duration(milliseconds: 600));
+        },
+        child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        controller: _scrollControllers[_selectedCategory],
       padding: _listPadding,
       itemCount: apps.length,
       itemBuilder: (context, index) {
@@ -726,17 +751,28 @@ class _ManageAppsScreenState extends State<ManageAppsScreen> {
         final textTheme = theme.textTheme;
 
         final l10n = AppLocalizations.of(context);
+        final isCompact = MediaQuery.sizeOf(context).width < 680;
         return Card(
-          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+          margin: EdgeInsets.symmetric(
+            horizontal: isCompact ? 12 : 16,
+            vertical: isCompact ? 3 : 2,
+          ),
           child: ListTile(
-            title: Text(appName),
+            onTap: () => _showAppDetailsDialog(context, app),
+            title: Text(
+              appName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
             subtitle: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   '${app.packageName} • ${app.versionName} (${app.versionCode})',
-                  style: textTheme.bodyMedium?.copyWith(
-                    color: textTheme.bodyMedium?.color?.withValues(alpha: 0.6),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.bodySmall?.copyWith(
+                    color: textTheme.bodySmall?.color?.withValues(alpha: 0.7),
                   ),
                 ),
                 Text(
@@ -747,10 +783,94 @@ class _ManageAppsScreenState extends State<ManageAppsScreen> {
                 ),
               ],
             ),
-            contentPadding: _cardPadding,
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
+            contentPadding: isCompact
+                ? const EdgeInsets.symmetric(horizontal: 12, vertical: 4)
+                : _cardPadding,
+            trailing: isCompact
+                ? (_selectedCategory == AppCategory.system
+                    ? IconButton(
+                        icon: const Icon(Icons.info_outline),
+                        tooltip: l10n.appDetails,
+                        onPressed: () => _showAppDetailsDialog(context, app),
+                      )
+                    : Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _buildUpdateButton(context, app),
+                          PopupMenuButton<VoidCallback>(
+                            icon: const Icon(Icons.more_vert),
+                            onSelected: (cb) => cb(),
+                            itemBuilder: (ctx) => [
+                              PopupMenuItem(
+                                value: () => _showAppDetailsDialog(context, app),
+                                child: ListTile(
+                                  dense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: const Icon(Icons.info_outline),
+                                  title: Text(l10n.appDetails),
+                                ),
+                              ),
+                              PopupMenuItem(
+                                value: () {
+                                  AdbRequest(
+                                    command: AdbCommandLaunchApp(
+                                        value: app.packageName),
+                                    commandKey: app.packageName,
+                                  ).sendSignalToRust();
+                                },
+                                child: ListTile(
+                                  dense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: const Icon(Icons.play_arrow),
+                                  title: Text(l10n.launch),
+                                ),
+                              ),
+                              PopupMenuItem(
+                                value: () {
+                                  AdbRequest(
+                                    command: AdbCommandForceStopApp(
+                                        value: app.packageName),
+                                    commandKey: app.packageName,
+                                  ).sendSignalToRust();
+                                },
+                                child: ListTile(
+                                  dense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: const Icon(Icons.close),
+                                  title: Text(l10n.forceStop),
+                                ),
+                              ),
+                              PopupMenuItem(
+                                value: () {
+                                  showDialog(
+                                    context: context,
+                                    builder: (context) =>
+                                        BackupOptionsDialog(app: app),
+                                  );
+                                },
+                                child: ListTile(
+                                  dense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: const Icon(Icons.archive_outlined),
+                                  title: Text(l10n.backup),
+                                ),
+                              ),
+                              PopupMenuItem(
+                                value: () => _showUninstallDialog(context, app),
+                                child: ListTile(
+                                  dense: true,
+                                  contentPadding: EdgeInsets.zero,
+                                  leading: const Icon(Icons.delete_outline),
+                                  title: Text(l10n.uninstall),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ))
+                : Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
                 IconButton(
                   icon: const Icon(Icons.info_outline),
                   tooltip: l10n.appDetails,
@@ -808,6 +928,8 @@ class _ManageAppsScreenState extends State<ManageAppsScreen> {
           ),
         );
       },
+    ),
+    ),
     );
   }
 
@@ -839,7 +961,10 @@ class _ManageAppsScreenState extends State<ManageAppsScreen> {
           title: l10n.installedAppsTitle,
           actions: [
             _buildUpdatesFirstChip(),
-            const SizedBox(width: 8),
+            if (MediaQuery.sizeOf(context).width < 680)
+              const Spacer()
+            else
+              const SizedBox(width: 8),
             _buildSortButton(),
             AnimatedRefreshButton(
               tooltip: l10n.refreshAppsList,
@@ -852,7 +977,12 @@ class _ManageAppsScreenState extends State<ManageAppsScreen> {
           ],
           headerBottom: Align(
             alignment: Alignment.centerLeft,
-            child: SegmentedButton<AppCategory>(
+            child: SingleChildScrollView(
+              padding: EdgeInsets.symmetric(
+                horizontal: MediaQuery.sizeOf(context).width < 680 ? 12 : 0,
+              ),
+              scrollDirection: Axis.horizontal,
+              child: SegmentedButton<AppCategory>(
               segments: [
                 ButtonSegment(
                   value: AppCategory.vr,
@@ -894,6 +1024,7 @@ class _ManageAppsScreenState extends State<ManageAppsScreen> {
                   _buttonPadding,
                 ),
               ),
+            ),
             ),
           ),
           body: AnimatedSwitcher(

@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../src/bindings/bindings.dart';
+import '../utils/android_service.dart';
 
 class TaskInfo {
   final int taskId;
@@ -135,8 +136,28 @@ class TaskState extends ChangeNotifier {
       }
 
       _cleanupOldTasks();
+      _syncAndroidService();
       notifyListeners();
     });
+  }
+
+  void _syncAndroidService() {
+    final active = activeTasks;
+    if (active.isNotEmpty) {
+      final first = active.first;
+      AndroidService.startDownloadService(
+        title: first.taskName ?? 'YAAS',
+        content: first.message.isNotEmpty ? first.message : 'Processing tasks...',
+      );
+      AndroidService.updateProgress(
+        title: first.taskName ?? 'YAAS',
+        content: first.message,
+        progress: (first.totalProgress * 100).toInt(),
+        max: 100,
+      );
+    } else {
+      AndroidService.stopDownloadService();
+    }
   }
 
   void _cleanupOldTasks() {

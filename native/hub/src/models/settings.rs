@@ -156,16 +156,24 @@ impl Default for Settings {
             rclone_remote_name: "FFA-90".to_string(),
             adb_path: "adb".to_string(),
             preferred_connection_type: ConnectionKind::default(),
-            downloads_location: dirs::download_dir()
-                .map(|dir| dir.join("YAAS"))
-                .unwrap_or_else(|| crate::resolve_app_dir(false).join("downloads"))
-                .to_string_lossy()
-                .to_string(),
-            backups_location: dirs::document_dir()
-                .map(|dir| dir.join("YAAS_backups"))
-                .unwrap_or_else(|| crate::resolve_app_dir(false).join("backups"))
-                .to_string_lossy()
-                .to_string(),
+            downloads_location: if cfg!(target_os = "android") {
+                "/sdcard/Download/YAAS".to_string()
+            } else {
+                dirs::download_dir()
+                    .map(|dir| dir.join("YAAS"))
+                    .unwrap_or_else(|| crate::resolve_app_dir(false).join("downloads"))
+                    .to_string_lossy()
+                    .to_string()
+            },
+            backups_location: if cfg!(target_os = "android") {
+                "/sdcard/YAAS_backups".to_string()
+            } else {
+                dirs::document_dir()
+                    .map(|dir| dir.join("YAAS_backups"))
+                    .unwrap_or_else(|| crate::resolve_app_dir(false).join("backups"))
+                    .to_string_lossy()
+                    .to_string()
+            },
             bandwidth_limit: String::new(),
             cleanup_policy: DownloadCleanupPolicy::default(),
             cleanup_timing: DownloadCleanupTiming::default(),

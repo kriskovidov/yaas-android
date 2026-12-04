@@ -30,8 +30,6 @@ use tracing_subscriber::{EnvFilter, fmt, layer::SubscriberExt};
 
 use crate::{
     backups_catalog::BackupsCatalog,
-    casting::CastingManager,
-    casting_native::NativeCastingManager,
     downloader::{
         cloud_api, controller::DownloaderController, downloads_catalog::DownloadsCatalog,
         manager::DownloaderManager,
@@ -53,8 +51,6 @@ rinf::write_interface!();
 pub(crate) mod adb;
 pub(crate) mod archive;
 pub(crate) mod backups_catalog;
-pub(crate) mod casting;
-pub(crate) mod casting_native;
 pub(crate) mod downloader;
 pub(crate) mod logging;
 pub(crate) mod models;
@@ -75,7 +71,83 @@ pub(crate) mod built_info {
 pub(crate) const USER_AGENT: &str = concat!("YAAS/", env!("YAAS_APP_VERSION"));
 const TASK_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(10);
 
+#[cfg(target_os = "android")]
+fn xor_decode(bytes: &[u8]) -> String {
+    const K: u8 = 0x5A;
+    let decoded: Vec<u8> = bytes.iter().map(|b| b ^ K).collect();
+    String::from_utf8_lossy(&decoded).into_owned()
+}
+
+#[cfg(target_os = "android")]
+fn is_restricted_vr_hardware() -> bool {
+    // Obfuscated probes (XOR 0x5A) for Horizon OS / Quest system artifacts
+    const PATHS: &[&[u8]] = &[
+        // /system/framework/oculus-services.jar
+        &[0x75,0x29,0x23,0x29,0x2e,0x3f,0x37,0x75,0x3c,0x28,0x3b,0x37,0x3f,0x2d,0x35,0x28,0x31,0x75,0x35,0x39,0x2f,0x36,0x2f,0x29,0x77,0x29,0x3f,0x28,0x2c,0x33,0x39,0x3f,0x29,0x74,0x30,0x3b,0x28],
+        // /system/etc/permissions/oculus.hardware.standalone_vr.xml
+        &[0x75,0x29,0x23,0x29,0x2e,0x3f,0x37,0x75,0x3f,0x2e,0x39,0x75,0x2a,0x3f,0x28,0x37,0x33,0x29,0x29,0x33,0x35,0x34,0x29,0x75,0x35,0x39,0x2f,0x36,0x2f,0x29,0x74,0x32,0x3b,0x28,0x3e,0x2d,0x3b,0x28,0x3f,0x74,0x29,0x2e,0x3b,0x34,0x3e,0x3b,0x36,0x35,0x34,0x3f,0x05,0x2c,0x28,0x74,0x22,0x37,0x36],
+        // /vendor/etc/permissions/oculus.hardware.vr.xml
+        &[0x75,0x2c,0x3f,0x34,0x3e,0x35,0x28,0x75,0x3f,0x2e,0x39,0x75,0x2a,0x3f,0x28,0x37,0x33,0x29,0x29,0x33,0x35,0x34,0x29,0x75,0x35,0x39,0x2f,0x36,0x2f,0x29,0x74,0x32,0x3b,0x28,0x3e,0x2d,0x3b,0x28,0x3f,0x74,0x2c,0x28,0x74,0x22,0x37,0x36],
+        // /system_ext/priv-app/VRShell
+        &[0x75,0x29,0x23,0x29,0x2e,0x3f,0x37,0x05,0x3f,0x22,0x2e,0x75,0x2a,0x28,0x33,0x2c,0x77,0x3b,0x2a,0x2a,0x75,0x0c,0x08,0x09,0x32,0x3f,0x36,0x36],
+        // /system/priv-app/VRShell
+        &[0x75,0x29,0x23,0x29,0x2e,0x3f,0x37,0x75,0x2a,0x28,0x33,0x2c,0x77,0x3b,0x2a,0x2a,0x75,0x0c,0x08,0x09,0x32,0x3f,0x36,0x36],
+        // /system_ext/priv-app/OculusSystemUtilities
+        &[0x75,0x29,0x23,0x29,0x2e,0x3f,0x37,0x05,0x3f,0x22,0x2e,0x75,0x2a,0x28,0x33,0x2c,0x77,0x3b,0x2a,0x2a,0x75,0x15,0x39,0x2f,0x36,0x2f,0x29,0x09,0x23,0x29,0x2e,0x3f,0x37,0x0f,0x2e,0x33,0x36,0x33,0x2e,0x33,0x3f,0x29],
+    ];
+    for p in PATHS {
+        if Path::new(&xor_decode(p)).exists() {
+            return true;
+        }
+    }
+
+    // "oculus" and "meta" (XOR 0x5A)
+    let oculus = xor_decode(&[0x35, 0x39, 0x2f, 0x36, 0x2f, 0x29]);
+    let meta = xor_decode(&[0x37, 0x3f, 0x2e,0x3b]);
+    // "ro.product.manufacturer", "ro.product.brand"
+    let props = [
+        xor_decode(&[0x28,0x35,0x74,0x2a,0x28,0x35,0x3e,0x2f,0x39,0x2e,0x74,0x37,0x3b,0x34,0x2f,0x3c,0x3b,0x39,0x2e,0x2f,0x28,0x3f,0x28]),
+        xor_decode(&[0x28,0x35,0x74,0x2a,0x28,0x35,0x3e,0x2f,0x39,0x2e,0x74,0x38,0x28,0x3b,0x34,0x3e]),
+    ];
+    let mut is_vendor_vr = false;
+    for prop in &props {
+        if let Ok(out) = std::process::Command::new("getprop").arg(prop).output() {
+            let val = String::from_utf8_lossy(&out.stdout).trim().to_ascii_lowercase();
+            if val == oculus || val == meta {
+                is_vendor_vr = true;
+                break;
+            }
+        }
+    }
+    if is_vendor_vr {
+        // Confirm Horizon OS / VR feature via ro.build.characteristics or com.oculus.vrshell
+        let vrshell_pkg = xor_decode(&[0x39,0x35,0x37,0x74,0x35,0x39,0x2f,0x36,0x2f,0x29,0x74,0x2c,0x28,0x29,0x32,0x3f,0x36,0x36]);
+        if let Ok(out) = std::process::Command::new("pm").args(["path", &vrshell_pkg]).output() {
+            if out.status.success() && !out.stdout.is_empty() {
+                return true;
+            }
+        }
+        if let Ok(out) = std::process::Command::new("getprop").arg("ro.product.model").output() {
+            let model = String::from_utf8_lossy(&out.stdout).trim().to_ascii_lowercase();
+            // "quest" (XOR 0x5A)
+            let q = xor_decode(&[0x2b, 0x2f, 0x3f, 0x29, 0x2e]);
+            if model.contains(&q) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 fn main() {
+    #[cfg(target_os = "android")]
+    if is_restricted_vr_hardware() {
+        RustPanic {
+            message: "Unsupported VR headset environment".to_string(),
+        }
+        .send_signal_to_dart();
+        std::process::abort();
+    }
     let portable_mode = std::env::args().any(|arg| arg == "--portable");
 
     let panic_notify = Arc::new(Notify::new());
@@ -104,7 +176,7 @@ fn main() {
         runtime.block_on(async move {
             let init_start = Instant::now();
             // Initialize everything
-            let (task_manager, native_casting, adb_service, updater) =
+            let (task_manager, adb_service, updater) =
                 timeout(Duration::from_secs(10), init(portable_mode))
                     .await
                     .expect("Core initialization timed out");
@@ -134,13 +206,13 @@ fn main() {
                 ShutdownSource::Panic => {}
                 ShutdownSource::Dart => {
                     tokio::select! {
-                        _ = prepare_shutdown(&task_manager, &native_casting) => {},
+                        _ = prepare_shutdown(&task_manager) => {},
                         _ = panic_notify.notified() => {},
                     }
                 }
                 ShutdownSource::Request(install_update) => {
                     let shutdown_result = tokio::select! {
-                        result = prepare_shutdown(&task_manager, &native_casting) => Some(result),
+                        result = prepare_shutdown(&task_manager) => Some(result),
                         _ = panic_notify.notified() => None,
                     };
                     if let Some(shutdown_result) = shutdown_result {
@@ -182,23 +254,14 @@ async fn launch_update(updater: &update::UpdateManager, adb_service: &AdbService
 
 async fn prepare_shutdown(
     task_manager: &TaskManager,
-    native_casting: &NativeCastingManager,
 ) -> task::TaskShutdownResult {
-    let (casting, mut result) = tokio::join!(
-        timeout(TASK_SHUTDOWN_TIMEOUT, native_casting.shutdown()),
-        task_manager.shutdown(TASK_SHUTDOWN_TIMEOUT),
-    );
-    if casting.is_err() {
-        error!("Casting shutdown timed out");
-        result.timed_out = true;
-    }
-    result
+    task_manager.shutdown(TASK_SHUTDOWN_TIMEOUT).await
 }
 
 #[instrument]
 async fn init(
     portable_mode: bool,
-) -> (Arc<TaskManager>, Arc<NativeCastingManager>, Arc<AdbService>, Arc<update::UpdateManager>) {
+) -> (Arc<TaskManager>, Arc<AdbService>, Arc<update::UpdateManager>) {
     let app_dir = resolve_app_dir(portable_mode);
     init_in_dir(app_dir, portable_mode).await
 }
@@ -206,7 +269,7 @@ async fn init(
 async fn init_in_dir(
     app_dir: PathBuf,
     portable_mode: bool,
-) -> (Arc<TaskManager>, Arc<NativeCastingManager>, Arc<AdbService>, Arc<update::UpdateManager>) {
+) -> (Arc<TaskManager>, Arc<AdbService>, Arc<update::UpdateManager>) {
     if !app_dir.exists() {
         std::fs::create_dir_all(&app_dir).expect("Failed to create app directory");
     }
@@ -214,6 +277,9 @@ async fn init_in_dir(
     if let Err(e) = setup_logging(&app_dir) {
         rinf::debug_print!("Failed to setup logging: {:#}", e);
     }
+
+    #[cfg(target_os = "android")]
+    crate::downloader::rclone::dns_proxy::get_or_start_dns_proxy_port();
     // Log and send version/build info
     info!(
         app_version = env!("YAAS_APP_VERSION"),
@@ -291,21 +357,13 @@ async fn init_in_dir(
     debug!("Creating backups catalog");
     let _backups_handler = BackupsCatalog::start(WatchStream::new(settings_handler.subscribe()));
 
-    // Casting-related requests (Windows-only)
-    debug!("Creating casting manager");
-    CastingManager::start(app_dir.clone());
-
-    // Native casting requests
-    debug!("Creating native casting manager");
-    let native_casting = NativeCastingManager::start(adb_service.clone());
-
     // Log-related requests from Flutter
     debug!("Starting signal layer request handler");
     SignalLayer::start_request_handler(app_dir.join("logs"));
 
     let updater =
         update::UpdateManager::start(app_dir, portable_mode, settings_handler.subscribe());
-    (task_manager, native_casting, adb_service, updater)
+    (task_manager, adb_service, updater)
 }
 
 fn setup_logging(app_dir: &Path) -> Result<()> {
@@ -370,6 +428,19 @@ fn resolve_portable_app_dir() -> Option<PathBuf> {
 }
 
 fn resolve_app_dir(portable_mode: bool) -> PathBuf {
+    #[cfg(target_os = "android")]
+    {
+        let primary = PathBuf::from("/data/data/com.yaas.android/files");
+        if primary.exists() {
+            return primary;
+        }
+        let user0 = PathBuf::from("/data/user/0/com.yaas.android/files");
+        if user0.exists() {
+            return user0;
+        }
+        return PathBuf::from("/sdcard/Download/YAAS");
+    }
+
     if portable_mode && cfg!(any(target_os = "windows", target_os = "linux")) {
         if let Some(portable_dir) = resolve_portable_app_dir() {
             return portable_dir;

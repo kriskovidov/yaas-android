@@ -1,6 +1,8 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../providers/app_state.dart';
 import '../../src/l10n/app_localizations.dart';
@@ -9,7 +11,9 @@ import '../common/app_update_section.dart';
 import '../common/page_scaffold.dart';
 
 class AboutScreen extends StatefulWidget {
-  const AboutScreen({super.key});
+  final bool showBackButton;
+
+  const AboutScreen({super.key, this.showBackButton = false});
 
   @override
   State<AboutScreen> createState() => _AboutScreenState();
@@ -41,6 +45,9 @@ class _AboutScreenState extends State<AboutScreen> {
 
     return PageScaffold(
       title: l10n.navAbout,
+      standalone: widget.showBackButton,
+      onBack:
+          widget.showBackButton ? () => Navigator.of(context).pop() : null,
       body: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(
           PageLayout.horizontalPadding,
@@ -89,9 +96,70 @@ class _AboutScreenState extends State<AboutScreen> {
               ),
             ] else
               Text(l10n.aboutBuildInfoLoading),
-            if (core?.releaseChannel == 'development') ...[
+            if (!Platform.isAndroid && core?.releaseChannel == 'development') ...[
               const SizedBox(height: 16),
               const AppUpdateSection(),
+            ],
+            if (Platform.isAndroid) ...[
+              const SizedBox(height: 16),
+              Card(
+                elevation: 0,
+                color: Theme.of(context).colorScheme.surfaceContainerLow,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(16),
+                  side: BorderSide(
+                    color: Theme.of(context)
+                        .colorScheme
+                        .outlineVariant
+                        .withValues(alpha: 0.5),
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            Icons.vrpano_outlined,
+                            size: 22,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            'YAAS Android Edition',
+                            style: Theme.of(context)
+                                .textTheme
+                                .titleMedium
+                                ?.copyWith(fontWeight: FontWeight.bold),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        'Версия YAAS для смартфонов и планшетов Android для установки приложений на Meta Quest по Wi-Fi (включая точку доступа) и USB OTG.',
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                            ),
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.open_in_browser, size: 16),
+                        label: const Text('Официальный репозиторий YAAS'),
+                        onPressed: () async {
+                          final uri = Uri.parse(
+                              'https://github.com/skrimix/yaas');
+                          await launchUrl(uri,
+                              mode: LaunchMode.externalApplication);
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ],
             if (core != null) ...[
               const SizedBox(height: 16),

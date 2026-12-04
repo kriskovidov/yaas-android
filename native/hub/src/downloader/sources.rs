@@ -305,6 +305,17 @@ pub(super) struct FetchedConfig {
     is_install: bool,
 }
 
+impl FetchedConfig {
+    pub(super) fn from_content(content: String) -> Result<Self> {
+        let config = DownloaderConfig::parse(&content)?;
+        Ok(Self {
+            config,
+            content,
+            is_install: true,
+        })
+    }
+}
+
 /// Downloads and validates a managed configuration.
 pub(super) async fn fetch_config(
     url: SensitiveUrl<'_>,
@@ -315,14 +326,40 @@ pub(super) async fn fetch_config(
 
     let client = reqwest::Client::builder()
         .user_agent(crate::USER_AGENT)
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(60))
+        .connect_timeout(Duration::from_secs(45))
+        .timeout(Duration::from_secs(120))
         .build()
         .context("Failed to build HTTP client for downloader config")?;
-    let content = async { client.get(url.as_str()).send().await?.error_for_status()?.text().await }
-        .await
-        .map_err(reqwest::Error::without_url)
-        .with_context(|| format!("Failed to download downloader config from {url}"))?;
+
+    let mut last_err = None;
+    let mut content = None;
+    for attempt in 0..3 {
+        match client.get(url.as_str()).send().await {
+            Ok(resp) => match resp.error_for_status() {
+                Ok(resp) => match resp.text().await {
+                    Ok(text) => {
+                        content = Some(text);
+                        break;
+                    }
+                    Err(e) => last_err = Some(e),
+                },
+                Err(e) => last_err = Some(e),
+            },
+            Err(e) => {
+                last_err = Some(e);
+                tokio::time::sleep(Duration::from_millis(1500 * (attempt + 1))).await;
+            }
+        }
+    }
+
+    let content = match content {
+        Some(c) => c,
+        None => {
+            let e = last_err.unwrap();
+            return Err(reqwest::Error::without_url(e))
+                .with_context(|| format!("Failed to download downloader config from {url}"));
+        }
+    };
 
     let config = DownloaderConfig::parse(&content)?;
     match mode {

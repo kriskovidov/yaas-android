@@ -8,10 +8,12 @@ import '../common/status_chip.dart';
 
 class TaskListDialog extends StatefulWidget {
   final int initialTabIndex;
+  final bool asScreen;
 
   const TaskListDialog({
     super.key,
     this.initialTabIndex = 0,
+    this.asScreen = false,
   });
 
   @override
@@ -265,6 +267,65 @@ class _TaskListDialogState extends State<TaskListDialog>
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
+    final tabBody = Consumer<TaskState>(
+      builder: (context, taskState, child) {
+        _handleTaskStateChange(taskState);
+        final activeCount = taskState.activeTasks.length;
+        final recentCount = taskState.recentTasks.length;
+        return Column(
+          children: [
+            TabBar(
+              controller: _tabController,
+              tabs: [
+                _buildTab(context, l10n.tasksTabActive, activeCount),
+                _buildTab(context, l10n.tasksTabRecent, recentCount),
+              ],
+            ),
+            Expanded(
+              child: TabBarView(
+                controller: _tabController,
+                children: [
+                  _TaskList(
+                    tasks: taskState.activeTasks,
+                    emptyMessage: l10n.tasksEmptyActive,
+                    itemBuilder: _buildTaskItem,
+                  ),
+                  _TaskList(
+                    tasks: taskState.recentTasks,
+                    emptyMessage: l10n.tasksEmptyRecent,
+                    itemBuilder: _buildTaskItem,
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (widget.asScreen) {
+      return Scaffold(
+        appBar: AppBar(
+          title: Text(l10n.tasksTitle),
+          actions: [
+            Consumer<TaskState>(
+              builder: (context, taskState, _) {
+                if (taskState.recentTasks.isEmpty) {
+                  return const SizedBox.shrink();
+                }
+                return IconButton(
+                  icon: const Icon(Icons.delete_sweep_outlined),
+                  tooltip: l10n.clearRecentTasks,
+                  onPressed: () => taskState.clearRecentTasks(),
+                );
+              },
+            ),
+          ],
+        ),
+        body: SafeArea(top: false, child: tabBody),
+      );
+    }
+
     return Dialog(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 600, maxHeight: 400),
@@ -277,7 +338,7 @@ class _TaskListDialogState extends State<TaskListDialog>
                 children: [
                   Text(
                     l10n.tasksTitle,
-                    style: TextStyle(
+                    style: const TextStyle(
                       fontSize: 20,
                       fontWeight: FontWeight.bold,
                     ),
@@ -303,45 +364,7 @@ class _TaskListDialogState extends State<TaskListDialog>
                   ),
                 ],
               ),
-              Expanded(
-                child: Consumer<TaskState>(
-                  builder: (context, taskState, child) {
-                    _handleTaskStateChange(taskState);
-                    final activeCount = taskState.activeTasks.length;
-                    final recentCount = taskState.recentTasks.length;
-                    return Column(
-                      children: [
-                        TabBar(
-                          controller: _tabController,
-                          tabs: [
-                            _buildTab(
-                                context, l10n.tasksTabActive, activeCount),
-                            _buildTab(
-                                context, l10n.tasksTabRecent, recentCount),
-                          ],
-                        ),
-                        Expanded(
-                          child: TabBarView(
-                            controller: _tabController,
-                            children: [
-                              _TaskList(
-                                tasks: taskState.activeTasks,
-                                emptyMessage: l10n.tasksEmptyActive,
-                                itemBuilder: _buildTaskItem,
-                              ),
-                              _TaskList(
-                                tasks: taskState.recentTasks,
-                                emptyMessage: l10n.tasksEmptyRecent,
-                                itemBuilder: _buildTaskItem,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                ),
-              ),
+              Expanded(child: tabBody),
             ],
           ),
         ),

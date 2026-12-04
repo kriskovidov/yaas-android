@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
@@ -174,30 +175,82 @@ class _LocalSideloadScreenState extends State<LocalSideloadScreen> {
                             _appState?.setSideloadLastPath('');
                           },
                         ),
-                        const SizedBox(height: 24),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TextField(
-                                controller: _pathController,
-                                decoration: InputDecoration(
-                                  labelText: _isDirectory
-                                      ? l10n.appDirectoryPath
-                                      : l10n.apkFilePath,
-                                  hintText: _isDirectory
-                                      ? l10n.pathHintDirectory
-                                      : l10n.pathHintApk,
+                        const SizedBox(height: 20),
+                        if (Platform.isAndroid) ...[
+                          if (_pathController.text.isNotEmpty) ...[
+                            Material(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .surfaceContainerHighest
+                                  .withValues(alpha: 0.6),
+                              borderRadius: BorderRadius.circular(12),
+                              child: ListTile(
+                                dense: true,
+                                leading: Icon(
+                                  _isDirectory
+                                      ? Icons.folder
+                                      : Icons.android_outlined,
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                                title: Text(
+                                  _pathController.text
+                                      .split(Platform.pathSeparator)
+                                      .last,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                subtitle: Text(
+                                  _pathController.text,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                trailing: IconButton(
+                                  icon: const Icon(Icons.close, size: 18),
+                                  onPressed: () => setState(() {
+                                    _pathController.clear();
+                                  }),
                                 ),
                               ),
                             ),
-                            const SizedBox(width: 16),
-                            IconButton.filledTonal(
-                              onPressed: _pickPath,
-                              icon: const Icon(Icons.folder_open),
-                              tooltip: l10n.settingsBrowse,
-                            ),
+                            const SizedBox(height: 12),
                           ],
-                        ),
+                          FilledButton.tonalIcon(
+                            style: FilledButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 16),
+                            ),
+                            onPressed: _pickPath,
+                            icon: Icon(_isDirectory
+                                ? Icons.folder_open
+                                : Icons.file_open),
+                            label: Text(_isDirectory
+                                ? 'Выбрать папку приложения'
+                                : 'Выбрать APK'),
+                          ),
+                        ] else ...[
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: _pathController,
+                                  decoration: InputDecoration(
+                                    labelText: _isDirectory
+                                        ? l10n.appDirectoryPath
+                                        : l10n.apkFilePath,
+                                    hintText: _isDirectory
+                                        ? l10n.pathHintDirectory
+                                        : l10n.pathHintApk,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 16),
+                              IconButton.filledTonal(
+                                onPressed: _pickPath,
+                                icon: const Icon(Icons.folder_open),
+                                tooltip: l10n.settingsBrowse,
+                              ),
+                            ],
+                          ),
+                        ],
                         if (_isDirectory) ...[
                           const SizedBox(height: 16),
                           Text(
@@ -215,18 +268,20 @@ class _LocalSideloadScreenState extends State<LocalSideloadScreen> {
                           isDirectory: _isDirectory,
                           onPressed: _install,
                         ),
-                        const SizedBox(height: 16),
-                        Text(
-                          l10n.proTipDragDrop,
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodySmall
-                              ?.copyWith(
-                                fontStyle: FontStyle.italic,
-                                color: Theme.of(context).colorScheme.primary,
-                              ),
-                          textAlign: TextAlign.center,
-                        ),
+                        if (!Platform.isAndroid) ...[
+                          const SizedBox(height: 16),
+                          Text(
+                            l10n.proTipDragDrop,
+                            style: Theme.of(context)
+                                .textTheme
+                                .bodySmall
+                                ?.copyWith(
+                                  fontStyle: FontStyle.italic,
+                                  color: Theme.of(context).colorScheme.primary,
+                                ),
+                            textAlign: TextAlign.center,
+                          ),
+                        ],
                       ],
                     ),
                   ),

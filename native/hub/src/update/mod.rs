@@ -178,6 +178,11 @@ impl Manager {
     }
 
     fn begin_check(&mut self) -> Result<()> {
+        #[cfg(target_os = "android")]
+        {
+            return Ok(());
+        }
+
         ensure!(self.operation.is_none(), "An update operation is already active");
         let channel = self.channel;
         let cancel = CancellationToken::new();

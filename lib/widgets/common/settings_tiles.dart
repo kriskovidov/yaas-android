@@ -4,10 +4,10 @@ import 'package:flutter/material.dart';
 class SettingsMetrics {
   static const double sectionSpacing = 20.0;
   static const double groupRadius = 20.0;
-  static const double tileHorizontalPadding = 20.0;
-  static const double tileVerticalPadding = 14.0;
+  static const double tileHorizontalPadding = 16.0;
+  static const double tileVerticalPadding = 12.0;
   static const double iconSize = 22.0;
-  static const double iconGap = 18.0;
+  static const double iconGap = 14.0;
 
   /// Left inset that aligns secondary content with the tile title.
   static const double contentIndent = iconSize + iconGap;

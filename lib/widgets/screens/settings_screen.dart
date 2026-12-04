@@ -12,6 +12,9 @@ import '../../navigation.dart';
 import '../../src/l10n/app_localizations.dart';
 import '../../utils/utils.dart';
 import '../../utils/sideload_utils.dart';
+import '../../services/companion_bridge_server.dart';
+import 'about_screen.dart';
+import 'logs_screen.dart';
 import '../common/page_scaffold.dart';
 import '../common/selectable_link_text.dart';
 import '../common/settings_tiles.dart';
@@ -49,8 +52,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   SettingsState? _settingsState;
   bool _seedColorCustom = false;
   final TextEditingController _customColorController = TextEditingController();
-  bool _castingStatusRequested = false;
   VoidCallback? _unregisterSaveErrorListener;
+  final ValueNotifier<int> _formRevision = ValueNotifier<int>(0);
 
   @override
   void initState() {
@@ -78,9 +81,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   @override
+  void setState(VoidCallback fn) {
+    super.setState(fn);
+    _formRevision.value++;
+  }
+
+  @override
   void dispose() {
     _settingsState?.removeListener(_onSettingsProviderUpdated);
     _unregisterSaveErrorListener?.call();
+    _formRevision.dispose();
     for (final controller in _textControllers.values) {
       controller.dispose();
     }
@@ -298,6 +308,84 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ConnectionKind.wireless => l10n.settingsConnectionWireless,
       };
 
+  List<({
+    String title,
+    String subtitle,
+    IconData icon,
+    List<Widget> items,
+  })> _buildCompactCategories(AppLocalizations l10n, List<Widget> sections) {
+    return [
+      (
+        title: l10n.settingsSectionGeneral,
+        subtitle:
+            '${l10n.settingsSectionAppearance}, ${l10n.settingsSectionStorage}',
+        icon: Icons.tune,
+        items: [sections[0], sections[1], sections[2]],
+      ),
+      (
+        title: l10n.settingsSectionAdb,
+        subtitle: 'Режим подключения, mDNS, автобэкап',
+        icon: Icons.adb,
+        items: [sections[3]],
+      ),
+      if (Platform.isAndroid && sections.length > 5)
+        (
+          title: 'Мост для YAAS Companion',
+          subtitle: 'Удалённое управление из VR, PIN и шлемы',
+          icon: Icons.hub_outlined,
+          items: [sections[4]],
+        ),
+      (
+        title: l10n.settingsSectionDownloader,
+        subtitle: 'Источники, серверы rclone, очистка',
+        icon: Icons.cloud_outlined,
+        items: [sections.last],
+      ),
+    ];
+  }
+
+  void _openCompactCategory(int index) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (routeCtx) => ValueListenableBuilder<int>(
+          valueListenable: _formRevision,
+          builder: (_, __, ___) {
+            final routeL10n = AppLocalizations.of(routeCtx);
+            final routeSettingsState = Provider.of<SettingsState>(routeCtx);
+            final routeSections =
+                _buildSettingsSections(routeL10n, routeSettingsState);
+            final routeCategories =
+                _buildCompactCategories(routeL10n, routeSections);
+            if (index < 0 || index >= routeCategories.length) {
+              return const SizedBox.shrink();
+            }
+            final cat = routeCategories[index];
+            return PageScaffold(
+              title: cat.title,
+              standalone: true,
+              onBack: () => Navigator.of(routeCtx).pop(),
+              titleTrailing: _buildOverflowMenu(routeL10n),
+              bottomBar: _buildSaveBar(routeL10n),
+              body: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < cat.items.length; i++) ...[
+                      if (i > 0)
+                        const SizedBox(height: SettingsMetrics.sectionSpacing),
+                      cat.items[i],
+                    ],
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final settingsState = Provider.of<SettingsState>(context);
@@ -319,6 +407,85 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
 
     final sections = _buildSettingsSections(l10n, settingsState);
+    final isCompact = MediaQuery.sizeOf(context).width < 680;
+
+    if (isCompact) {
+      final categories = _buildCompactCategories(l10n, sections);
+
+      final theme = Theme.of(context);
+      final colors = theme.colorScheme;
+      return PageScaffold(
+        title: l10n.settingsTitle,
+        titleTrailing: _buildOverflowMenu(l10n),
+        bottomBar: _buildSaveBar(l10n),
+        body: ListView(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 24),
+          children: [
+            Material(
+              color: colors.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(SettingsMetrics.groupRadius),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: [
+                  for (var i = 0; i < categories.length; i++) ...[
+                    if (i > 0) const Divider(height: 1, indent: 56),
+                    ListTile(
+                      leading: Icon(categories[i].icon, color: colors.primary),
+                      title: Text(categories[i].title),
+                      subtitle: Text(
+                        categories[i].subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => _openCompactCategory(i),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 16),
+            Material(
+              color: colors.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(SettingsMetrics.groupRadius),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                children: [
+                  ListTile(
+                    leading: Icon(Icons.terminal, color: colors.primary),
+                    title: Text(l10n.navLogs),
+                    subtitle: const Text('Системные события и диагностика'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const LogsScreen(showBackButton: true),
+                        ),
+                      );
+                    },
+                  ),
+                  const Divider(height: 1, indent: 56),
+                  ListTile(
+                    leading: Icon(Icons.info_outline, color: colors.primary),
+                    title: Text(l10n.navAbout),
+                    subtitle: const Text('Версия и информация о сборке'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => const AboutScreen(showBackButton: true),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     return PageScaffold(
       title: l10n.settingsTitle,
       maxWidth: _maxContentWidth,
@@ -579,13 +746,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
         title: l10n.settingsSectionAdb,
         icon: Icons.phonelink_setup_outlined,
         children: [
-          _buildPathSetting(
-            field: SettingTextField.adbPath,
-            icon: Icons.terminal,
-            label: l10n.settingsAdbPath,
-            isDirectory: false,
-            currentValue: _currentFormSettings.adbPath,
-          ),
+          if (!Platform.isAndroid)
+            _buildPathSetting(
+              field: SettingTextField.adbPath,
+              icon: Icons.terminal,
+              label: l10n.settingsAdbPath,
+              isDirectory: false,
+              currentValue: _currentFormSettings.adbPath,
+            ),
           _buildConnectionKindSetting(l10n),
           SettingSwitchTile(
             icon: Icons.wifi_tethering,
@@ -626,9 +794,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               });
             },
           ),
-          if (Platform.isWindows) _buildCastingToolTile(context),
         ],
       ),
+      if (Platform.isAndroid) _buildCompanionBridgeSection(context),
       SettingsSection(
         title: l10n.settingsSectionDownloader,
         icon: Icons.cloud_outlined,
@@ -718,26 +886,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
         ],
       ),
-      SettingsSection(
-        title: l10n.settingsSectionExperimental,
-        icon: Icons.science_outlined,
-        children: [
-          SettingSwitchTile(
-            icon: Icons.cast_connected_outlined,
-            title: l10n.settingsExperimentalNativeCast,
-            description: l10n.settingsExperimentalNativeCastWarning,
-            value: settingsState.settings.experimentalNativeCast,
-            onChanged: (v) {
-              settingsState.setExperimentalNativeCast(v);
-              setState(() {
-                _currentFormSettings =
-                    _currentFormSettings.copyWith(experimentalNativeCast: v);
-                _hasChanges = false;
-              });
-            },
-          ),
-        ],
-      ),
     ];
   }
 
@@ -818,121 +966,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           },
         ),
       ),
-    );
-  }
-
-  Widget _buildCastingToolTile(BuildContext context) {
-    // Request status once when this tile first builds
-    if (!_castingStatusRequested) {
-      _castingStatusRequested = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        const GetCastingStatusRequest().sendSignalToRust();
-      });
-    }
-
-    final l10n = AppLocalizations.of(context);
-    final theme = Theme.of(context);
-
-    return StreamBuilder(
-      stream: CastingStatusChanged.rustSignalStream,
-      builder: (context, snapshot) {
-        final msg = snapshot.data?.message;
-        final installed = msg?.installed == true;
-        final path = msg?.exePath ?? '';
-
-        return SettingTile(
-          icon: Icons.cast,
-          title: l10n.castingToolTitle,
-          description: Row(
-            children: [
-              Icon(
-                installed ? Icons.check_circle : Icons.info_outline,
-                size: 16,
-                color: installed
-                    ? theme.colorScheme.primary
-                    : theme.colorScheme.onSurfaceVariant,
-              ),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  installed
-                      ? '${l10n.castingToolStatusInstalled}${path.isNotEmpty ? ' • $path' : ''}'
-                      : l10n.castingToolStatusNotInstalled,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
-          ),
-          trailing: IconButton(
-            tooltip: l10n.castingToolRefresh,
-            onPressed: () => const GetCastingStatusRequest().sendSignalToRust(),
-            icon: const Icon(Icons.refresh, size: 20),
-          ),
-          content: Align(
-            alignment: Alignment.centerLeft,
-            child: FilledButton.tonalIcon(
-              onPressed: _confirmCastingToolDownload,
-              icon: const Icon(Icons.download, size: 18),
-              label: Text(l10n.castingToolDownloadUpdate),
-            ),
-          ),
-          footer: StreamBuilder(
-            stream: CastingDownloadProgress.rustSignalStream,
-            builder: (context, snap2) {
-              final prog = snap2.data?.message;
-              if (installed || prog == null) {
-                return const SizedBox.shrink();
-              }
-              final total = prog.total?.toInt().toDouble();
-              final received = prog.received.toInt().toDouble();
-              final value = total == null || total == 0
-                  ? null
-                  : math.min(1.0, math.max(0.0, received / total));
-              final percent = value == null ? null : (value * 100).round();
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  LinearProgressIndicator(value: value),
-                  const SizedBox(height: 6),
-                  Text(
-                    percent == null
-                        ? l10n.castingToolDownloading
-                        : '${l10n.castingToolDownloading} ($percent%)',
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ],
-              );
-            },
-          ),
-        );
-      },
-    );
-  }
-
-  Future<void> _confirmCastingToolDownload() async {
-    final l10n = AppLocalizations.of(context);
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(l10n.castingToolInstallUpdateTitle),
-        content: Text(l10n.castingToolInstallUpdateDesc),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: Text(l10n.commonCancel),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: Text(l10n.commonDownload),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
-    const DownloadCastingBundleRequest().sendSignalToRust();
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(l10n.castingToolDownloading)),
     );
   }
 
@@ -1248,6 +1281,77 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ],
         ],
       ),
+    );
+  }
+
+  Widget _buildCompanionBridgeSection(BuildContext context) {
+    final bridge = context.watch<CompanionBridgeServer>();
+    final ipsText = bridge.localIps.isEmpty
+        ? 'Нет активных IP'
+        : bridge.localIps.map((ip) => '$ip:${CompanionBridgeServer.apiPort}').join(', ');
+
+    return SettingsSection(
+      title: 'Мост для YAAS Companion',
+      icon: Icons.hub_outlined,
+      children: [
+        SettingSwitchTile(
+          icon: Icons.cast_connected,
+          title: 'Сервер-мост для Quest Companion',
+          description: bridge.isRunning
+              ? 'Активен ($ipsText)'
+              : (bridge.lastError != null
+                  ? 'Ошибка: ${bridge.lastError}'
+                  : 'Отключён'),
+          value: bridge.autoStartEnabled,
+          onChanged: (v) => bridge.setEnabled(v),
+        ),
+        if (bridge.isRunning) ...[
+          SettingTile(
+            icon: Icons.pin_outlined,
+            title: 'PIN-код сопряжения: ${bridge.pin}',
+            description: Text(
+              'Введите этот 6-значный код в YAAS Companion на шлеме при первом подключении.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
+            trailing: FilledButton.tonalIcon(
+              onPressed: () {
+                bridge.regeneratePin();
+              },
+              icon: const Icon(Icons.refresh, size: 18),
+              label: const Text('Новый PIN'),
+            ),
+          ),
+          if (bridge.pairedClients.isNotEmpty)
+            SettingTile(
+              icon: Icons.devices_other_outlined,
+              title: 'Подключённые шлемы (${bridge.pairedClients.length})',
+              description: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: bridge.pairedClients.map((client) {
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            client.name,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => bridge.revokeClient(client.id),
+                          child: const Text('Отозвать'),
+                        ),
+                      ],
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+        ],
+      ],
     );
   }
 

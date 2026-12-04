@@ -556,9 +556,9 @@
             }
         }
     },
-    "downloadToComputer": "Download to computer",
-    "downloadAndInstall": "Download and install on device",
-    "downloadAndInstallNotConnected": "Download and install on device (not connected)",
+    "downloadToComputer": "Download",
+    "downloadAndInstall": "Download and install",
+    "downloadAndInstallNotConnected": "Download and install (not connected)",
     "cloudStatusInstalled": "Installed",
     "cloudStatusNewerVersion": "Newer version",
     "cloudStatusOlderVersion": "Older version",

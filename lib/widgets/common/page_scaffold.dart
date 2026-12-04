@@ -17,44 +17,121 @@ class PageHeader extends StatelessWidget {
     required this.title,
     this.actions = const [],
     this.bottom,
+    this.onBack,
+    this.titleTrailing,
   });
 
   final String title;
   final List<Widget> actions;
   final Widget? bottom;
+  final VoidCallback? onBack;
+  final Widget? titleTrailing;
 
   @override
   Widget build(BuildContext context) {
+    final isCompact = MediaQuery.sizeOf(context).width < 680;
+    final hPad = isCompact ? 12.0 : PageLayout.horizontalPadding;
+    final hasExpandedAction = actions.any((w) => w is Expanded || w is Spacer);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        PageLayout.horizontalPadding,
-        16,
-        PageLayout.horizontalPadding,
-        12,
+      padding: EdgeInsets.fromLTRB(
+        isCompact ? 0 : hPad,
+        0,
+        isCompact ? 0 : hPad,
+        isCompact ? 6 : 12,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SizedBox(
-            height: PageLayout.headerHeight,
-            child: Row(
-              children: [
-                Text(
-                  title,
-                  style: Theme.of(context).textTheme.headlineSmall,
-                  maxLines: 1,
+          if (isCompact) ...[
+            Padding(
+              padding: EdgeInsets.symmetric(horizontal: hPad),
+              child: SizedBox(
+                height: 38,
+                child: Row(
+                  children: [
+                    if (onBack != null) ...[
+                      IconButton(
+                        onPressed: onBack,
+                        icon: const Icon(Icons.arrow_back),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 36,
+                          height: 36,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                    ],
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          title,
+                          style: Theme.of(context)
+                              .textTheme
+                              .headlineSmall
+                              ?.copyWith(
+                                fontSize: 22,
+                                fontWeight: FontWeight.w600,
+                              ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                    if (titleTrailing != null) titleTrailing!,
+                  ],
                 ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: actions,
-                  ),
-                ),
-              ],
+              ),
             ),
-          ),
+            if (actions.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              SizedBox(
+                height: 40,
+                child: hasExpandedAction
+                    ? Padding(
+                        padding: EdgeInsets.symmetric(horizontal: hPad),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: actions,
+                        ),
+                      )
+                    : Align(
+                        alignment: Alignment.centerRight,
+                        child: SingleChildScrollView(
+                          padding: EdgeInsets.symmetric(horizontal: hPad),
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: actions,
+                          ),
+                        ),
+                      ),
+              ),
+            ],
+          ] else
+            Padding(
+              padding: const EdgeInsets.only(top: 16),
+              child: SizedBox(
+              height: PageLayout.headerHeight,
+              child: Row(
+                children: [
+                  Text(
+                    title,
+                    style: Theme.of(context).textTheme.headlineSmall,
+                    maxLines: 1,
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: actions,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            ),
           if (bottom != null) ...[
             const SizedBox(height: 8),
             bottom!,
@@ -78,6 +155,9 @@ class PageScaffold extends StatelessWidget {
     this.headerBottom,
     this.bottomBar,
     this.maxWidth,
+    this.onBack,
+    this.titleTrailing,
+    this.standalone = false,
   });
 
   final String title;
@@ -86,6 +166,9 @@ class PageScaffold extends StatelessWidget {
   final Widget? headerBottom;
   final Widget? bottomBar;
   final double? maxWidth;
+  final VoidCallback? onBack;
+  final Widget? titleTrailing;
+  final bool standalone;
 
   @override
   Widget build(BuildContext context) {
@@ -93,6 +176,8 @@ class PageScaffold extends StatelessWidget {
       title: title,
       actions: actions,
       bottom: headerBottom,
+      onBack: onBack,
+      titleTrailing: titleTrailing,
     );
     final maxWidth = this.maxWidth;
     if (maxWidth != null) {
@@ -106,9 +191,13 @@ class PageScaffold extends StatelessWidget {
       );
     }
 
+    final isCompact = MediaQuery.sizeOf(context).width < 680;
     return Scaffold(
+      resizeToAvoidBottomInset: !isCompact,
       bottomNavigationBar: bottomBar,
       body: SafeArea(
+        top: standalone || !isCompact,
+        bottom: standalone || !isCompact,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [

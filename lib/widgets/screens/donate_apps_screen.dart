@@ -171,34 +171,127 @@ class _DonateAppsScreenState extends State<DonateAppsScreen> {
       );
     }
 
-    return ListView.builder(
-      padding: _listPadding,
-      itemCount: visibleApps.length,
-      itemBuilder: (context, index) {
-        final filteredApp = visibleApps[index];
-        final app = filteredApp.app;
-        final appName = app.label.isNotEmpty ? app.label : app.packageName;
-        final theme = Theme.of(context);
-        final textTheme = theme.textTheme;
-        final appSize = formatSize(app.size.app.toInt(), 2);
+    final isCompact = MediaQuery.sizeOf(context).width < 680;
+    return ClipRect(
+      child: ListView.builder(
+        padding: isCompact
+            ? const EdgeInsets.fromLTRB(0, 4, 0, 24)
+            : _listPadding,
+        itemCount: visibleApps.length,
+        itemBuilder: (context, index) {
+          final filteredApp = visibleApps[index];
+          final app = filteredApp.app;
+          final appName = app.label.isNotEmpty ? app.label : app.packageName;
+          final theme = Theme.of(context);
+          final textTheme = theme.textTheme;
+          final appSize = formatSize(app.size.app.toInt(), 2);
 
-        return Card(
-          margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-          child: SizedBox(
-            child: ContextMenuRegion(
-              menuItems: (ctx) => [
-                PopupMenuItem(
-                  value: () =>
-                      copyToClipboard(ctx, appName, description: appName),
-                  child: Text(l10n.copyDisplayName),
-                ),
-                PopupMenuItem(
-                  value: () => copyToClipboard(ctx, app.packageName,
-                      description: app.packageName),
-                  child: Text(l10n.copyPackageName),
-                ),
-              ],
-              child: ListTile(
+          return Card(
+            margin: EdgeInsets.symmetric(
+              horizontal: isCompact ? 12 : 16,
+              vertical: isCompact ? 3 : 2,
+            ),
+            child: SizedBox(
+              child: ContextMenuRegion(
+                menuItems: (ctx) => [
+                  PopupMenuItem(
+                    value: () =>
+                        copyToClipboard(ctx, appName, description: appName),
+                    child: Text(l10n.copyDisplayName),
+                  ),
+                  PopupMenuItem(
+                    value: () => copyToClipboard(ctx, app.packageName,
+                        description: app.packageName),
+                    child: Text(l10n.copyPackageName),
+                  ),
+                ],
+                child: isCompact
+                    ? Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              appName,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${app.packageName} • ${app.versionName} (${app.versionCode})',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.bodySmall?.copyWith(
+                                color: textTheme.bodySmall?.color
+                                    ?.withValues(alpha: 0.65),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      Text(
+                                        appSize,
+                                        style: textTheme.bodySmall?.copyWith(
+                                          color: textTheme.bodySmall?.color
+                                              ?.withValues(alpha: 0.6),
+                                        ),
+                                      ),
+                                      if (showFiltered && filteredApp.isFiltered)
+                                        ...filteredApp.filterReasons
+                                            .map((reason) {
+                                          return Chip(
+                                            label: Text(
+                                              _getFilterReasonText(
+                                                  reason, l10n),
+                                              style: textTheme.bodySmall,
+                                            ),
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            padding: EdgeInsets.zero,
+                                            materialTapTargetSize:
+                                                MaterialTapTargetSize
+                                                    .shrinkWrap,
+                                          );
+                                        }),
+                                      if (filteredApp.status != null &&
+                                          (!showFiltered ||
+                                              !filteredApp.isFiltered))
+                                        StatusChip(
+                                          label: _getStatusText(
+                                              filteredApp.status!, l10n),
+                                          tone: filteredApp.status ==
+                                                  DonationStatus.newApp
+                                              ? StatusTone.success
+                                              : StatusTone.primary,
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                FilledButton.icon(
+                                  icon: const Icon(Icons.upload, size: 18),
+                                  label: Text(l10n.donateDonateButton),
+                                  onPressed:
+                                      filteredApp.isFiltered && !showFiltered
+                                          ? null
+                                          : () => _donateApp(app),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      )
+                    : ListTile(
                 title: Text(appName),
                 subtitle: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -276,6 +369,7 @@ class _DonateAppsScreenState extends State<DonateAppsScreen> {
           ),
         );
       },
+    ),
     );
   }
 
@@ -324,28 +418,32 @@ class _DonateAppsScreenState extends State<DonateAppsScreen> {
 
         final showFiltered = appState.donateShowFiltered;
 
+        final isCompact = MediaQuery.sizeOf(context).width < 680;
+        final filterChip = FilterChip(
+          label: Text(
+            showFiltered ? l10n.donateHideFiltered : l10n.donateShowFiltered,
+          ),
+          selected: showFiltered,
+          showCheckmark: false,
+          onSelected: (value) {
+            appState.setDonateShowFiltered(value);
+          },
+          avatar: const Icon(Icons.visibility_off, size: 18),
+        );
         return PageScaffold(
           title: l10n.navDonate,
-          actions: [
-            FilterChip(
-              label: Text(
-                showFiltered
-                    ? l10n.donateHideFiltered
-                    : l10n.donateShowFiltered,
-              ),
-              selected: showFiltered,
-              showCheckmark: false,
-              onSelected: (value) {
-                appState.setDonateShowFiltered(value);
-              },
-              avatar: const Icon(Icons.visibility_off, size: 18),
+          titleTrailing: isCompact ? filterChip : null,
+          actions: isCompact ? const [] : [filterChip],
+          headerBottom: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: MediaQuery.sizeOf(context).width < 680 ? 12 : 0,
             ),
-          ],
-          headerBottom: Text(
-            l10n.donateAppsDescription,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
+            child: Text(
+              l10n.donateAppsDescription,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+            ),
           ),
           body: _buildAppList(filteredApps, l10n, showFiltered),
         );

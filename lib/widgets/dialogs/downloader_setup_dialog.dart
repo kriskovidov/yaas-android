@@ -1,12 +1,17 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:rinf/rinf.dart';
 
 import '../../providers/settings_state.dart';
 import '../../src/bindings/bindings.dart';
 import '../../src/l10n/app_localizations.dart';
+import '../../utils/android_service.dart';
 import '../../utils/utils.dart';
 import '../common/selectable_link_text.dart';
 
@@ -155,20 +160,64 @@ class _DownloaderSetupDialogState extends State<DownloaderSetupDialog> {
     super.dispose();
   }
 
-  bool _isValidUrl(String value) {
-    final url = value.trim();
-    if (url.isEmpty) return false;
-    final lower = url.toLowerCase();
+  String? _lastAttemptedInput;
+  bool _isTryingNativeFallback = false;
+
+  bool _isValidInput(String value) {
+    final text = value.trim();
+    if (text.isEmpty) return false;
+    if (text.startsWith('{')) {
+      try {
+        final decoded = jsonDecode(text);
+        return decoded is Map && decoded.containsKey('id');
+      } catch (_) {
+        return false;
+      }
+    }
+    final lower = text.toLowerCase();
     if (!lower.startsWith('http://') && !lower.startsWith('https://')) {
       return false;
     }
-    return Uri.tryParse(url)?.hasAbsolutePath ?? false;
+    return Uri.tryParse(text)?.hasAbsolutePath ?? false;
+  }
+
+  Future<void> _pasteFromClipboard() async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text?.trim();
+    if (text != null && text.isNotEmpty) {
+      setState(() {
+        _urlController.text = text;
+        _errorText = null;
+      });
+    }
+  }
+
+  Future<void> _pickJsonFile() async {
+    try {
+      final res = await FilePicker.pickFile(
+        dialogTitle: 'Выберите downloader.json',
+        type: FileType.custom,
+        allowedExtensions: ['json'],
+      );
+      if (res != null && res.path != null) {
+        final content = await File(res.path!).readAsString();
+        setState(() {
+          _urlController.text = content.trim();
+          _errorText = null;
+        });
+        _onAddPressed();
+      }
+    } catch (e) {
+      setState(() {
+        _errorText = 'Не удалось прочитать файл: $e';
+      });
+    }
   }
 
   void _onAddPressed() {
     final l10n = AppLocalizations.of(context);
-    final url = _urlController.text.trim();
-    if (!_isValidUrl(url)) {
+    final input = _urlController.text.trim();
+    if (!_isValidInput(input)) {
       setState(() {
         _errorText = l10n.downloaderConfigUrlInvalid;
       });
@@ -176,10 +225,12 @@ class _DownloaderSetupDialogState extends State<DownloaderSetupDialog> {
     }
     setState(() {
       _isAdding = true;
+      _isTryingNativeFallback = false;
+      _lastAttemptedInput = input;
       _errorText = null;
       _urlController.revealed = false;
     });
-    InstallDownloaderConfigFromUrlRequest(url: url).sendSignalToRust();
+    InstallDownloaderConfigFromUrlRequest(url: input).sendSignalToRust();
   }
 
   void _onInstallResult(
@@ -194,12 +245,46 @@ class _DownloaderSetupDialogState extends State<DownloaderSetupDialog> {
         _isAdding = false;
         _showAddSection = false;
         _errorText = null;
+        _lastAttemptedInput = null;
+        _isTryingNativeFallback = false;
         _urlController.clear();
       });
     } else {
+      final lastInput = _lastAttemptedInput;
+      if (Platform.isAndroid &&
+          !_isTryingNativeFallback &&
+          lastInput != null &&
+          (lastInput.startsWith('http://') || lastInput.startsWith('https://'))) {
+        _isTryingNativeFallback = true;
+        setState(() {
+          _errorText = 'Таймаут подключения к серверу. Выполняем запрос через системный сетевой стек Android…';
+        });
+        AndroidService.downloadUrlText(lastInput).then((nativeRes) {
+          if (!mounted) return;
+          if (nativeRes['success'] == true) {
+            final jsonStr = nativeRes['data'] as String? ?? '';
+            if (jsonStr.trim().startsWith('{')) {
+              InstallDownloaderConfigFromUrlRequest(url: jsonStr).sendSignalToRust();
+              return;
+            }
+          }
+          final l10n = AppLocalizations.of(context);
+          setState(() {
+            _isAdding = false;
+            _isTryingNativeFallback = false;
+            _showAddSection = true;
+            _errorText = nativeRes['error']?.toString() ??
+                result.error ??
+                l10n.downloaderConfigInstallFailed;
+          });
+        });
+        return;
+      }
+
       final l10n = AppLocalizations.of(context);
       setState(() {
         _isAdding = false;
+        _isTryingNativeFallback = false;
         _showAddSection = true;
         _errorText = result.error?.isNotEmpty == true
             ? result.error
@@ -256,8 +341,9 @@ class _DownloaderSetupDialogState extends State<DownloaderSetupDialog> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final isRemoving = _removingSourceId == source.id;
+    final isCompact = MediaQuery.sizeOf(context).width < 680;
     final showRemoveAction =
-        !valid || isRemoving || _hoveredSourceId == source.id;
+        !valid || isRemoving || isCompact || _hoveredSourceId == source.id;
 
     return MouseRegion(
       onEnter: (_) {
@@ -389,7 +475,7 @@ class _DownloaderSetupDialogState extends State<DownloaderSetupDialog> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
-    final canAdd = !_isAdding && _isValidUrl(_urlController.text);
+    final canAdd = !_isAdding && _isValidInput(_urlController.text);
 
     return Consumer<SettingsState>(
       builder: (context, settingsState, _) {
@@ -401,7 +487,11 @@ class _DownloaderSetupDialogState extends State<DownloaderSetupDialog> {
         final showAddSection =
             _showAddSection || sources.isEmpty || _errorText != null;
 
+        final isCompact = MediaQuery.sizeOf(context).width < 680;
         return AlertDialog(
+          insetPadding: isCompact
+              ? const EdgeInsets.symmetric(horizontal: 14, vertical: 20)
+              : const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
           title: Row(
             children: [
               Expanded(child: Text(l10n.downloaderConfigFromUrlTitle)),
@@ -425,11 +515,12 @@ class _DownloaderSetupDialogState extends State<DownloaderSetupDialog> {
             ],
           ),
           content: SizedBox(
-            width: 560,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+            width: isCompact ? double.maxFinite : 560,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
                 Text(
                   l10n.downloaderConfigFromUrlDescription,
                   style: Theme.of(context).textTheme.bodyMedium,
@@ -532,11 +623,11 @@ class _DownloaderSetupDialogState extends State<DownloaderSetupDialog> {
                   child: showAddSection
                       ? Padding(
                           padding: const EdgeInsets.only(top: 4, bottom: 4),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              Expanded(
-                                child: TextField(
+                              if (isCompact) ...[
+                                TextField(
                                   controller: _urlController,
                                   enabled: !busy,
                                   autofocus: sources.isEmpty,
@@ -551,41 +642,108 @@ class _DownloaderSetupDialogState extends State<DownloaderSetupDialog> {
                                     }
                                   },
                                 ),
-                              ),
-                              const SizedBox(width: 12),
-                              Padding(
-                                padding: const EdgeInsets.only(top: 8),
-                                child: FilledButton(
-                                  onPressed: canAdd ? _onAddPressed : null,
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      if (_isAdding) ...[
-                                        const SizedBox(
-                                          width: 16,
-                                          height: 16,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                      ],
-                                      Text(
-                                        _isAdding
-                                            ? l10n.downloaderConfigInstalling
-                                            : l10n
-                                                .downloaderConfigInstallButton,
+                                const SizedBox(height: 10),
+                                Row(
+                                  children: [
+                                    OutlinedButton.icon(
+                                      onPressed:
+                                          !busy ? _pasteFromClipboard : null,
+                                      icon: const Icon(Icons.paste, size: 16),
+                                      label: const Text('Вставить'),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      child: FilledButton(
+                                        onPressed:
+                                            canAdd ? _onAddPressed : null,
+                                        child: _isAdding
+                                            ? const SizedBox(
+                                                width: 16,
+                                                height: 16,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                  strokeWidth: 2,
+                                                ),
+                                              )
+                                            : Text(l10n
+                                                .downloaderConfigInstallButton),
                                       ),
-                                    ],
+                                    ),
+                                  ],
+                                ),
+                              ] else ...[
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(
+                                      child: TextField(
+                                        controller: _urlController,
+                                        enabled: !busy,
+                                        autofocus: sources.isEmpty,
+                                        decoration:
+                                            _buildUrlInputDecoration(l10n),
+                                        onChanged: (_) {
+                                          if (_errorText != null) {
+                                            setState(() {
+                                              _errorText = null;
+                                            });
+                                          } else {
+                                            setState(() {});
+                                          }
+                                        },
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 8),
+                                      child: FilledButton(
+                                        onPressed:
+                                            canAdd ? _onAddPressed : null,
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            if (_isAdding) ...[
+                                              const SizedBox(
+                                                width: 16,
+                                                height: 16,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                  strokeWidth: 2,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 8),
+                                            ],
+                                            Text(
+                                              _isAdding
+                                                  ? l10n
+                                                      .downloaderConfigInstalling
+                                                  : l10n
+                                                      .downloaderConfigInstallButton,
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: OutlinedButton.icon(
+                                    onPressed:
+                                        !busy ? _pasteFromClipboard : null,
+                                    icon: const Icon(Icons.paste, size: 16),
+                                    label: const Text('Вставить из буфера'),
                                   ),
                                 ),
-                              ),
+                              ],
                             ],
                           ),
                         )
                       : const SizedBox.shrink(),
                 ),
               ],
+            ),
             ),
           ),
           actions: [

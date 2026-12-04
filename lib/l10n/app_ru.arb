@@ -550,9 +550,9 @@
             }
         }
     },
-    "downloadToComputer": "Скачать на компьютер",
-    "downloadAndInstall": "Скачать и установить на устройство",
-    "downloadAndInstallNotConnected": "Скачать и установить на устройство (не подключено)",
+    "downloadToComputer": "Скачать",
+    "downloadAndInstall": "Скачать и установить",
+    "downloadAndInstallNotConnected": "Скачать и установить (не подключено)",
     "cloudStatusInstalled": "Установлено",
     "cloudStatusNewerVersion": "Версия новее",
     "cloudStatusOlderVersion": "Версия старше",

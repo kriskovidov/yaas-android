@@ -1085,14 +1085,14 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get downloadToComputer => 'Download to computer';
+  String get downloadToComputer => 'Download';
 
   @override
-  String get downloadAndInstall => 'Download and install on device';
+  String get downloadAndInstall => 'Download and install';
 
   @override
   String get downloadAndInstallNotConnected =>
-      'Download and install on device (not connected)';
+      'Download and install (not connected)';
 
   @override
   String get cloudStatusInstalled => 'Installed';

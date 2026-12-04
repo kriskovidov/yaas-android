@@ -35,7 +35,7 @@ dependencies:
 
   rinf: ^8.10.1
   tuple: ^2.0.2
-  meta: ^1.19.0
+  meta: ^1.15.0
   flutter_svg: ^2.3.0
   flutter_markdown_plus: ^1.0.12
   provider: ^6.1.5+1
@@ -45,19 +45,11 @@ dependencies:
   toastification: ^2.3.0 # Updating to >=3.0.0 breaks text color
   file_picker: ^12.2.0
   intl: ^0.20.2
-  desktop_window: ^0.4.4
-  desktop_drop: ^0.8.4
   url_launcher: ^6.3.2
   icons_launcher: ^3.0.3
   video_player: ^2.14.0
-  video_player_media_kit: ^2.0.0
-  media_kit: ^1.2.6
-  media_kit_video: ^2.0.1
   package_info_plus: ^10.2.1
-
-  media_kit_libs_macos_video: any
-  media_kit_libs_windows_video: any
-  media_kit_libs_linux: any
+  permission_handler: ^11.4.0
   cached_network_image: ^4.0.0
   flutter_cache_manager: ^3.4.2
   path_provider: ^2.1.6
@@ -73,8 +65,7 @@ dev_dependencies:
   # activated in the `analysis_options.yaml` file located at the root of your
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
-  flutter_lints: ^6.0.0
-  translations_cleaner: ^0.2.1
+  flutter_lints: ^5.0.0
 
 # For information on the generic Dart part of this file, see the
 # following page: https://dart.dev/tools/pub/pubspec

@@ -249,6 +249,19 @@ impl RclonePath {
                     return Ok(v.clone());
                 }
 
+                #[cfg(target_os = "android")]
+                {
+                    if let Some(v) = map.get("linux-arm64") {
+                        return Ok(v.clone());
+                    }
+                    if let Some(v) = map.get("linux-x64") {
+                        return Ok(v.clone());
+                    }
+                    if let Some(first) = map.values().next() {
+                        return Ok(first.clone());
+                    }
+                }
+
                 let available: Vec<&str> = map.keys().map(|k| k.as_str()).collect();
                 Err(anyhow::anyhow!(
                     "rclone_path missing key: '{}-{}' or '{}' (available: {:?})",

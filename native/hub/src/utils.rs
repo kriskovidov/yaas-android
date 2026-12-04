@@ -7,6 +7,29 @@ use anyhow::Result;
 use tokio::fs;
 use tracing::{instrument, trace, warn};
 
+#[cfg(target_os = "android")]
+pub fn get_android_native_lib_dir() -> Option<PathBuf> {
+    if let Ok(maps) = std::fs::read_to_string("/proc/self/maps") {
+        for line in maps.lines() {
+            if let Some(mapped_path) = line.split_whitespace().last() {
+                if mapped_path.contains("com.yaas.android")
+                    || mapped_path.ends_with("/libhub.so")
+                    || mapped_path.ends_with("/libflutter.so")
+                    || mapped_path.ends_with("/libapp.so")
+                {
+                    let path = PathBuf::from(mapped_path);
+                    if let Some(parent) = path.parent() {
+                        if parent.is_dir() {
+                            return Some(parent.to_path_buf());
+                        }
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 /// Resolve an executable path by consulting (in order):
 /// - a custom path (file or directory)
 /// - the directory of the current executable (bundled next to the app)
@@ -85,6 +108,61 @@ pub(crate) fn resolve_binary_path(custom_path: Option<&str>, base_name: &str) ->
             if let Some(dir) = app_dir
                 && let Some(found) = try_in_dir(dir, base_name)
             {
+                return Ok(found);
+            }
+        }
+    }
+
+    #[cfg(target_os = "android")]
+    {
+        if let Some(native_dir) = get_android_native_lib_dir() {
+            let lib_file = native_dir.join(format!("lib{base_name}.so"));
+            if lib_file.is_file() {
+                return Ok(lib_file);
+            }
+            let plain_file = native_dir.join(base_name);
+            if plain_file.is_file() {
+                return Ok(plain_file);
+            }
+        }
+
+        let so_suffix = format!("/lib{base_name}.so");
+        if let Ok(maps) = std::fs::read_to_string("/proc/self/maps") {
+            for line in maps.lines() {
+                if let Some(mapped_path) = line.split_whitespace().last() {
+                    if mapped_path.ends_with(&so_suffix) {
+                        let path = PathBuf::from(mapped_path);
+                        if path.is_file() {
+                            return Ok(path);
+                        }
+                    }
+                }
+            }
+        }
+
+        let common_so_paths = [
+            format!("/data/data/com.yaas.android/lib/lib{base_name}.so"),
+            format!("/data/user/0/com.yaas.android/lib/lib{base_name}.so"),
+            format!("/data/app/lib/lib{base_name}.so"),
+        ];
+        for candidate in common_so_paths {
+            let path = PathBuf::from(candidate);
+            if path.is_file() {
+                return Ok(path);
+            }
+        }
+
+        if let Ok(bin_dir) = env::var("YAAS_BIN_DIR") {
+            if let Some(found) = try_in_dir(Path::new(&bin_dir), base_name) {
+                return Ok(found);
+            }
+        }
+        let common_android_dirs = [
+            "/data/data/com.yaas.android/files/bin",
+            "/data/user/0/com.yaas.android/files/bin",
+        ];
+        for dir in common_android_dirs {
+            if let Some(found) = try_in_dir(Path::new(dir), base_name) {
                 return Ok(found);
             }
         }

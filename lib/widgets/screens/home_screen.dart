@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/svg.dart';
 import 'package:proper_filesize/proper_filesize.dart';
@@ -5,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../providers/device_state.dart';
 import '../../src/bindings/bindings.dart' hide Unit;
 import '../../src/l10n/app_localizations.dart';
+import '../../utils/android_service.dart';
 import '../device/device_actions.dart';
 import '../common/card_header.dart';
 import '../common/no_device_connected_indicator.dart';
@@ -183,7 +185,11 @@ class _DeviceHeroCard extends StatelessWidget {
     final l10n = AppLocalizations.of(context);
     final onHero = scheme.onSecondaryContainer;
     final mutedOnHero = onHero.withValues(alpha: 0.72);
-    final connection = device.isWireless
+    final isUsbBridge = Platform.isAndroid &&
+        (device.deviceSerial == AndroidService.activeUsbBridgeAddress ||
+            device.deviceSerial.startsWith('127.0.0.1:'));
+    final isWireless = device.isWireless && !isUsbBridge;
+    final connection = isWireless
         ? l10n.settingsConnectionWireless
         : [
             l10n.settingsConnectionUsb,
@@ -193,25 +199,33 @@ class _DeviceHeroCard extends StatelessWidget {
     final details = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(device.deviceName,
-            style: theme.textTheme.headlineMedium?.copyWith(color: onHero)),
-        const SizedBox(height: 16),
-        Text(l10n.homeSerialNumber,
-            style: theme.textTheme.labelMedium?.copyWith(color: mutedOnHero)),
+        Text(
+          device.deviceName,
+          style: (compact
+                  ? theme.textTheme.titleLarge
+                      ?.copyWith(fontWeight: FontWeight.w600)
+                  : theme.textTheme.headlineMedium)
+              ?.copyWith(color: onHero),
+        ),
+        SizedBox(height: compact ? 6 : 16),
+        if (!compact)
+          Text(l10n.homeSerialNumber,
+              style: theme.textTheme.labelMedium?.copyWith(color: mutedOnHero)),
         SelectableText(
           device.deviceTrueSerial,
-          style: theme.textTheme.bodyLarge?.copyWith(color: onHero),
+          style: (compact ? theme.textTheme.bodyMedium : theme.textTheme.bodyLarge)
+              ?.copyWith(color: compact ? mutedOnHero : onHero),
         ),
-        const SizedBox(height: 16),
+        SizedBox(height: compact ? 10 : 16),
         _InfoPill(
-          icon: device.isWireless ? Icons.wifi : Icons.usb,
+          icon: isWireless ? Icons.wifi : Icons.usb,
           label: connection,
           foreground: onHero,
           background: scheme.surface.withValues(alpha: 0.45),
         ),
       ],
     );
-    final artwork = _HeadsetArtwork(device: device);
+    final artwork = _HeadsetArtwork(device: device, height: compact ? 112 : 200);
 
     return Card.filled(
       margin: EdgeInsets.zero,
@@ -220,7 +234,7 @@ class _DeviceHeroCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(_HomeMetrics.cardRadius),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(_HomeMetrics.heroPadding),
+        padding: EdgeInsets.all(compact ? 16 : _HomeMetrics.heroPadding),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -242,11 +256,15 @@ class _DeviceHeroCard extends StatelessWidget {
               ],
             ),
             Padding(
-              padding: const EdgeInsets.only(top: 16),
+              padding: EdgeInsets.only(top: compact ? 10 : 16),
               child: compact
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [artwork, const SizedBox(height: 16), details],
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(child: details),
+                        const SizedBox(width: 12),
+                        SizedBox(width: 112, child: artwork),
+                      ],
                     )
                   : Row(
                       children: [
@@ -264,15 +282,16 @@ class _DeviceHeroCard extends StatelessWidget {
 }
 
 class _HeadsetArtwork extends StatelessWidget {
-  const _HeadsetArtwork({required this.device});
+  const _HeadsetArtwork({required this.device, this.height = 200});
 
   final DeviceState device;
+  final double height;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Container(
-      height: 200,
+      height: height,
       alignment: Alignment.center,
       decoration: BoxDecoration(
         gradient: RadialGradient(colors: [
@@ -282,16 +301,16 @@ class _HeadsetArtwork extends StatelessWidget {
       ),
       child: Image.asset(
         'assets/png/headset/${device.productName}.png',
-        width: 260,
-        height: 200,
-        cacheHeight: (200 * MediaQuery.devicePixelRatioOf(context)).ceil(),
+        width: height * 1.3,
+        height: height,
+        cacheHeight: (height * MediaQuery.devicePixelRatioOf(context)).ceil(),
         fit: BoxFit.contain,
         excludeFromSemantics: true,
         errorBuilder: (context, error, stackTrace) => Image.asset(
           'assets/png/headset/unknown.png',
-          width: 260,
-          height: 200,
-          cacheHeight: (200 * MediaQuery.devicePixelRatioOf(context)).ceil(),
+          width: height * 1.3,
+          height: height,
+          cacheHeight: (height * MediaQuery.devicePixelRatioOf(context)).ceil(),
           fit: BoxFit.contain,
           excludeFromSemantics: true,
         ),
@@ -320,7 +339,7 @@ class _BatteryCard extends StatelessWidget {
         isActive: true,
       ),
       (
-        title: l10n.leftController,
+        title: compact ? 'Левый' : l10n.leftController,
         asset: 'controller_l',
         level: device.leftController?.batteryLevel,
         status: device.controllerStatusString(context, device.leftController),
@@ -328,7 +347,7 @@ class _BatteryCard extends StatelessWidget {
         isActive: device.leftController?.status is ControllerStatusActive,
       ),
       (
-        title: l10n.rightController,
+        title: compact ? 'Правый' : l10n.rightController,
         asset: 'controller_r',
         level: device.rightController?.batteryLevel,
         status: device.controllerStatusString(context, device.rightController),
@@ -356,7 +375,7 @@ class _BatteryCard extends StatelessWidget {
         borderRadius: BorderRadius.circular(_HomeMetrics.cardRadius),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(_HomeMetrics.cardPadding),
+        padding: EdgeInsets.all(compact ? 16 : _HomeMetrics.cardPadding),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -364,15 +383,23 @@ class _BatteryCard extends StatelessWidget {
             CardHeader(
                 icon: Icons.battery_full_rounded, title: l10n.batteryLabel),
             Padding(
-              padding: const EdgeInsets.only(top: 16),
+              padding: EdgeInsets.only(top: compact ? 10 : 16),
               child: compact
                   ? Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        for (var i = 0; i < tiles.length; i++) ...[
-                          if (i > 0) const Divider(height: 24),
-                          tiles[i],
-                        ],
+                        tiles[0],
+                        const Divider(height: 16),
+                        IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Expanded(child: tiles[1]),
+                              const VerticalDivider(width: 16),
+                              Expanded(child: tiles[2]),
+                            ],
+                          ),
+                        ),
                       ],
                     )
                   : IntrinsicHeight(
@@ -450,14 +477,18 @@ class _BatteryTile extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 6),
         Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Flexible(
               child: Text(
                 value == null ? '—' : '$value%',
-                style: theme.textTheme.headlineSmall?.copyWith(
+                style: (MediaQuery.sizeOf(context).width < 680
+                        ? theme.textTheme.titleLarge
+                            ?.copyWith(fontWeight: FontWeight.w600)
+                        : theme.textTheme.headlineSmall)
+                    ?.copyWith(
                   color: available ? scheme.onSurface : scheme.outline,
                 ),
               ),
@@ -467,12 +498,12 @@ class _BatteryTile extends StatelessWidget {
                 padding: const EdgeInsets.only(left: 4),
                 child: Icon(Icons.bolt,
                     key: const ValueKey('headset-charging-badge'),
-                    size: 20,
+                    size: 18,
                     color: scheme.primary),
               ),
           ],
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 6),
         LinearProgressIndicator(
           value: available ? value / 100 : 0,
           semanticsLabel: '$title: ${l10n.batteryLabel}',

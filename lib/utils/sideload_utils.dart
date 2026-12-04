@@ -64,7 +64,16 @@ class SideloadUtils {
       autoCloseDuration: const Duration(seconds: 10),
       backgroundColor: Theme.of(context).colorScheme.surfaceContainer,
       borderSide: BorderSide.none,
-      alignment: Alignment.bottomRight,
+      padding: Platform.isAndroid
+          ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
+          : null,
+      margin: Platform.isAndroid
+          ? const EdgeInsets.symmetric(horizontal: 12, vertical: 4)
+          : null,
+      closeButtonShowType: CloseButtonShowType.always,
+      closeOnClick: true,
+      alignment:
+          Platform.isAndroid ? Alignment.topCenter : Alignment.bottomRight,
     );
   }
 
@@ -78,7 +87,16 @@ class SideloadUtils {
       autoCloseDuration: const Duration(seconds: 3),
       backgroundColor: Theme.of(context).colorScheme.surfaceContainer,
       borderSide: BorderSide.none,
-      alignment: Alignment.bottomRight,
+      padding: Platform.isAndroid
+          ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
+          : null,
+      margin: Platform.isAndroid
+          ? const EdgeInsets.symmetric(horizontal: 12, vertical: 4)
+          : null,
+      closeButtonShowType: CloseButtonShowType.always,
+      closeOnClick: true,
+      alignment:
+          Platform.isAndroid ? Alignment.topCenter : Alignment.bottomRight,
     );
   }
 

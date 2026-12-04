@@ -13,7 +13,7 @@ use crate::{
         manager::DownloaderManager,
         repo,
         sources::{
-            FetchMode, RefreshReport, SourceSnapshot, SourceStore, fetch_config,
+            FetchMode, FetchedConfig, RefreshReport, SourceSnapshot, SourceStore, fetch_config,
             warnings_to_message,
         },
     },
@@ -203,7 +203,11 @@ impl DownloaderController {
 
     async fn install_from_url(self: &Arc<Self>, url: SensitiveUrl<'_>) {
         let result = async {
-            let fetched = fetch_config(url, FetchMode::Install).await?;
+            let fetched = if url.as_str().trim_start().starts_with('{') {
+                FetchedConfig::from_content(url.as_str().trim().to_string())?
+            } else {
+                fetch_config(url, FetchMode::Install).await?
+            };
             let mut state = self.state.lock().await;
             let cfg = self.sources.commit(fetched)?;
             self.sources.select_active(&cfg.id)?;

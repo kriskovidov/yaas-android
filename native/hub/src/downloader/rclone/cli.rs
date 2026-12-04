@@ -214,6 +214,61 @@ impl RcloneCli {
         #[cfg(target_os = "windows")]
         command.creation_flags(0x08000000); // CREATE_NO_WINDOW
 
+        #[cfg(target_os = "android")]
+        {
+            if let Some(parent) = self.config_path.parent() {
+                command.env("HOME", parent);
+                command.env("TMPDIR", parent);
+            }
+
+            if let Ok(pass) = std::env::var("RCLONE_CONFIG_PASS") {
+                if !pass.trim().is_empty() {
+                    command.env("RCLONE_CONFIG_PASS", pass.trim());
+                }
+            } else {
+                let pw_candidates = [
+                    self.config_path.with_file_name("pw.txt"),
+                    PathBuf::from("/data/data/com.yaas.android/files/pw.txt"),
+                    PathBuf::from("/data/user/0/com.yaas.android/files/pw.txt"),
+                    PathBuf::from("/sdcard/rclone/pw.txt"),
+                ];
+                for pw_file in pw_candidates {
+                    if let Ok(content) = std::fs::read_to_string(&pw_file) {
+                        let trimmed = content.trim();
+                        if !trimmed.is_empty() {
+                            command.env("RCLONE_CONFIG_PASS", trimmed);
+                            break;
+                        }
+                    }
+                }
+            }
+
+            let cert_candidates = [
+                PathBuf::from("/data/data/com.yaas.android/files/cacert.pem"),
+                PathBuf::from("/data/user/0/com.yaas.android/files/cacert.pem"),
+                self.config_path.with_file_name("cacert.pem"),
+            ];
+            for cert_file in cert_candidates {
+                if cert_file.exists() {
+                    command.env("SSL_CERT_FILE", &cert_file);
+                    break;
+                }
+            }
+
+            if let Some(port) = super::dns_proxy::get_or_start_dns_proxy_port() {
+                let proxy = format!("http://127.0.0.1:{port}");
+                command.env("http_proxy", &proxy);
+                command.env("https_proxy", &proxy);
+                command.env("HTTP_PROXY", &proxy);
+                command.env("HTTPS_PROXY", &proxy);
+                command.env("no_proxy", "localhost,127.0.0.1");
+                command.env("NO_PROXY", "localhost,127.0.0.1");
+            }
+
+            command.env("RCLONE_WEBDAV_NO_CHECK_CERTIFICATE", "true");
+            command.env("RCLONE_HTTP_NO_CHECK_CERTIFICATE", "true");
+        }
+
         if let Some(proxy) = &self.sys_proxy {
             trace!(proxy, "Using system proxy");
             command.env("http_proxy", proxy);

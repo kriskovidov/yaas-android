@@ -229,9 +229,7 @@ impl AdbService {
         let (device_update_sender, device_update_receiver) = mpsc::channel(32);
         let (selected_device_sender, _) = watch::channel(None);
         let handle = Arc::new(Self {
-            adb_host: if cfg!(target_os = "windows") {
-                // No idea why, but it fails to connect on a Windows host without this
-                // However, passing this host to `adb start-server` fails too (so we can't use `adb_host.start_server()`)
+            adb_host: if cfg!(any(target_os = "windows", target_os = "android")) {
                 forensic_adb::Host { host: Some("127.0.0.1".to_string()), port: Some(5037) }
             } else {
                 forensic_adb::Host::default()
@@ -599,82 +597,13 @@ impl AdbService {
                 }
             }
             AdbCommand::StartCasting => {
-                #[cfg(not(target_os = "windows"))]
-                {
-                    send_toast(
-                        "Casting is Windows-only".to_string(),
-                        "The Meta Quest Casting tool is available only on Windows.".to_string(),
-                        true,
-                        None,
-                    );
-                    AdbCommandCompletedEvent {
-                        command_type: AdbCommandKind::StartCasting,
-                        command_key: key.clone(),
-                        success: false,
-                    }
-                    .send_signal_to_dart();
-                    Ok(())
+                AdbCommandCompletedEvent {
+                    command_type: AdbCommandKind::StartCasting,
+                    command_key: key.clone(),
+                    success: false,
                 }
-                #[cfg(target_os = "windows")]
-                {
-                    use crate::casting::CastingManager;
-
-                    // Resolve adb path
-                    let adb_path_buf = match crate::utils::resolve_binary_path(
-                        self.adb_path.read().await.as_deref(),
-                        "adb",
-                    ) {
-                        Ok(p) => p,
-                        Err(e) => {
-                            let e = e.context("ADB binary not found");
-                            send_toast(
-                                "ADB binary not found".to_string(),
-                                format!("{:#}", e),
-                                true,
-                                None,
-                            );
-                            AdbCommandCompletedEvent {
-                                command_type: AdbCommandKind::StartCasting,
-                                command_key: key.clone(),
-                                success: false,
-                            }
-                            .send_signal_to_dart();
-                            return Ok(());
-                        }
-                    };
-
-                    let device = self.current_device().await?;
-                    let wireless = device.is_wireless;
-                    let device_serial = &device.true_serial;
-
-                    match CastingManager::start_casting(
-                        &self.app_dir,
-                        &adb_path_buf,
-                        device_serial,
-                        wireless,
-                    )
-                    .await
-                    {
-                        Ok(_) => {
-                            AdbCommandCompletedEvent {
-                                command_type: AdbCommandKind::StartCasting,
-                                command_key: key.clone(),
-                                success: true,
-                            }
-                            .send_signal_to_dart();
-                            Ok(())
-                        }
-                        Err(_) => {
-                            AdbCommandCompletedEvent {
-                                command_type: AdbCommandKind::StartCasting,
-                                command_key: key.clone(),
-                                success: false,
-                            }
-                            .send_signal_to_dart();
-                            Ok(())
-                        }
-                    }
-                }
+                .send_signal_to_dart();
+                Ok(())
             }
 
             AdbCommand::ForceStopApp(package_name) => {
@@ -898,7 +827,10 @@ impl AdbService {
                     }
                     Err(e) => {
                         let error_msg = format!("{serial}: {e:#}");
+                        #[cfg(not(target_os = "android"))]
                         Toast::send("Device Connect Failed".to_string(), error_msg, true, None);
+                        #[cfg(target_os = "android")]
+                        tracing::warn!("Device Connect Failed ({serial}): {error_msg}");
                         Err(e.context("Failed to connect to selected device"))
                     }
                 }
@@ -1985,6 +1917,7 @@ impl AdbService {
                     Ok(p) => p,
                     Err(e) => {
                         let e = e.context("ADB binary not found");
+                        #[cfg(not(target_os = "android"))]
                         Toast::send(
                             "ADB binary not found".to_string(),
                             format!("{:#}", e),
@@ -1997,30 +1930,24 @@ impl AdbService {
                 };
 
             info!(path = %adb_path_buf.display(), "Found ADB binary, starting server");
-            // self.adb_host
-            //     .start_server(adb_path_buf.to_str())
-            //     .await
-            //     .context("Failed to start ADB server")
-            //     .inspect_err(|e| {
-            //         Toast::send(
-            //             "Failed to start ADB server".to_string(),
-            //             format!("{e:#}"),
-            //             true,
-            //             None,
-            //         );
-            //     })?;
             // run "adb start-server"
             let output = match timeout(Duration::from_millis(10000), {
                 let mut command = Command::new(&adb_path_buf);
                 command.arg("start-server");
                 #[cfg(target_os = "windows")]
                 command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+                #[cfg(target_os = "android")]
+                {
+                    command.env("HOME", &self.app_dir);
+                    command.env("TMPDIR", &self.app_dir);
+                }
                 command.output()
             })
             .await
             {
                 Ok(Ok(o)) => o,
                 Ok(Err(e)) => {
+                    #[cfg(not(target_os = "android"))]
                     Toast::send(
                         "Failed to start ADB server".to_string(),
                         format!("{e:#}"),
@@ -2032,6 +1959,7 @@ impl AdbService {
                 }
                 Err(_) => {
                     let e = anyhow!("Timed out while starting ADB server");
+                    #[cfg(not(target_os = "android"))]
                     Toast::send(
                         "Failed to start ADB server".to_string(),
                         e.to_string(),
@@ -2045,6 +1973,7 @@ impl AdbService {
 
             if !output.status.success() {
                 let stderr = String::from_utf8_lossy(&output.stderr);
+                #[cfg(not(target_os = "android"))]
                 Toast::send(
                     "Failed to start ADB server".to_string(),
                     stderr.to_string(),
@@ -2054,8 +1983,8 @@ impl AdbService {
                 self.set_adb_state(AdbState::ServerStartFailed).await;
                 bail!("Failed to start ADB server: {}", stderr);
             }
-            self.refresh_adb_state().await;
             info!("ADB server started successfully");
+            self.refresh_adb_state().await;
         }
         Ok(())
     }

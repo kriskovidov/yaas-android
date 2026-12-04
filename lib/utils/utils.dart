@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -17,7 +18,15 @@ void copyToClipboard(BuildContext context, String text,
     autoCloseDuration: autoCloseDuration ?? const Duration(seconds: 2),
     backgroundColor: Theme.of(context).colorScheme.surfaceContainer,
     borderSide: BorderSide.none,
-    alignment: Alignment.bottomRight,
+    padding: Platform.isAndroid
+        ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
+        : null,
+    margin: Platform.isAndroid
+        ? const EdgeInsets.symmetric(horizontal: 12, vertical: 4)
+        : null,
+    closeButtonShowType: CloseButtonShowType.always,
+    closeOnClick: true,
+    alignment: Platform.isAndroid ? Alignment.topCenter : Alignment.bottomRight,
   );
 }
 

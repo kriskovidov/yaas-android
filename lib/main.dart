@@ -1,15 +1,16 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui';
 
-import 'package:desktop_window/desktop_window.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:dynamic_color/dynamic_color.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:system_date_time_format/system_date_time_format.dart';
 import 'utils/theme_utils.dart' as app_theme;
 import 'package:provider/provider.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:video_player_media_kit/video_player_media_kit.dart';
 import 'src/l10n/app_localizations.dart';
 import 'package:rinf/rinf.dart';
 import 'package:toastification/toastification.dart'; // TODO: find an alternative
@@ -18,7 +19,6 @@ import 'widgets/screens/error_screen.dart';
 import 'widgets/common/drag_drop_overlay.dart';
 import 'providers/device_state.dart';
 import 'providers/adb_state.dart';
-import 'providers/casting_state.dart';
 import 'providers/cloud_apps_state.dart';
 import 'providers/task_state.dart';
 import 'providers/settings_state.dart';
@@ -29,25 +29,37 @@ import 'navigation.dart';
 import 'widgets/common/status_bar.dart';
 import 'widgets/common/app_update_banner.dart';
 import 'utils/utils.dart';
+import 'utils/android_service.dart';
+import 'services/companion_bridge_server.dart';
+import 'widgets/screens/quest_blocked_screen.dart';
 import 'widgets/dialogs/active_tasks_close_dialog.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await FilePicker.skipEntitlementsChecks();
-  await DesktopWindow.setMinWindowSize(const Size(800, 650));
 
-  VideoPlayerMediaKit.ensureInitialized(
-    macOS: true,
-    windows: true,
-    linux: true,
-  );
+  if (Platform.isAndroid) {
+    final isQuest = await AndroidService.isMetaQuestDevice();
+    if (isQuest) {
+      runApp(const QuestBlockedApp());
+      return;
+    }
+
+    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    await AndroidService.ensureBinaries();
+    // Request storage and notification permissions on Android
+    await [
+      Permission.storage,
+      Permission.manageExternalStorage,
+      Permission.notification,
+    ].request();
+  }
 
   runApp(
     MultiProvider(
       providers: [
         ChangeNotifierProvider(create: (_) => DeviceState()),
         ChangeNotifierProvider(create: (_) => AdbStateProvider()),
-        ChangeNotifierProvider(create: (_) => CastingState()),
         ChangeNotifierProvider(create: (_) => AppState()),
         ChangeNotifierProvider(
           lazy: false,
@@ -56,7 +68,7 @@ void main() async {
         ChangeNotifierProvider(create: (_) => TaskState()),
         ChangeNotifierProvider(
           lazy: false,
-          create: (_) => SettingsState()..load(),
+          create: (_) => SettingsState(),
         ),
         ChangeNotifierProvider(
           lazy: false,
@@ -64,12 +76,32 @@ void main() async {
               AppUpdateState(settings: context.read<SettingsState>()),
         ),
         ChangeNotifierProvider(create: (_) => LogState()),
+        ChangeNotifierProxyProvider4<DeviceState, AdbStateProvider,
+            CloudAppsState, TaskState, CompanionBridgeServer>(
+          lazy: false,
+          create: (context) {
+            final bridge = CompanionBridgeServer(
+              deviceState: context.read<DeviceState>(),
+              adbState: context.read<AdbStateProvider>(),
+              cloudAppsState: context.read<CloudAppsState>(),
+              taskState: context.read<TaskState>(),
+            );
+            bridge.init();
+            return bridge;
+          },
+          update: (_, __, ___, ____, _____, previous) => previous!,
+        ),
       ],
       child: const SDTFScope(child: YAASApp()),
     ),
   );
 
   await initializeRust(messages.assignRustSignal);
+
+  // Load settings only after Rinf is ready
+  final settingsState =
+      YAASApp.navigatorKey.currentContext?.read<SettingsState>();
+  settingsState?.load();
 
   messages.Toast.rustSignalStream.listen((message) {
     final toast = message.message;
@@ -81,7 +113,16 @@ void main() async {
       style: ToastificationStyle.flat,
       backgroundColor: null,
       borderSide: BorderSide.none,
-      alignment: Alignment.bottomRight,
+      padding: Platform.isAndroid
+          ? const EdgeInsets.symmetric(horizontal: 12, vertical: 8)
+          : null,
+      margin: Platform.isAndroid
+          ? const EdgeInsets.symmetric(horizontal: 12, vertical: 4)
+          : null,
+      closeButtonShowType: CloseButtonShowType.always,
+      closeOnClick: true,
+      alignment:
+          Platform.isAndroid ? Alignment.topCenter : Alignment.bottomRight,
     );
   });
 
@@ -199,6 +240,27 @@ class _YAASAppState extends State<YAASApp> {
             themeMode: themeMode,
             theme: app_theme.buildAppTheme(lightScheme),
             darkTheme: app_theme.buildAppTheme(darkScheme),
+            scrollBehavior: Platform.isAndroid
+                ? const _SpringScrollBehavior()
+                : null,
+            builder: (context, child) {
+              final isDark = Theme.of(context).brightness == Brightness.dark;
+              final iconBrightness =
+                  isDark ? Brightness.light : Brightness.dark;
+              return AnnotatedRegion<SystemUiOverlayStyle>(
+                value: SystemUiOverlayStyle(
+                  statusBarColor: Colors.transparent,
+                  statusBarIconBrightness: iconBrightness,
+                  statusBarBrightness:
+                      isDark ? Brightness.dark : Brightness.light,
+                  systemNavigationBarColor: Colors.transparent,
+                  systemNavigationBarDividerColor: Colors.transparent,
+                  systemNavigationBarIconBrightness: iconBrightness,
+                  systemNavigationBarContrastEnforced: false,
+                ),
+                child: child ?? const SizedBox.shrink(),
+              );
+            },
             home: Consumer<AppState>(
               builder: (context, appState, child) {
                 if (appState.panicMessage != null) {
@@ -366,40 +428,267 @@ class _SinglePageState extends State<SinglePage> {
       messages.NavigationRailLabelVisibility.selected =>
         NavigationRailLabelType.selected,
     };
-    return Scaffold(
-        body: Row(
-      children: [
-        SafeArea(
-            child: NavigationRail(
-          backgroundColor: Theme.of(context).colorScheme.surfaceContainerLow,
-          labelType: labelType,
-          destinations: destinations,
-          selectedIndex: pageIndex,
-          onDestinationSelected: (index) => setState(
-            () => _currentPageKey = pageDefinitions[index].key,
-          ),
-        )),
-        Expanded(
-          child: Column(
-            children: [
-              if (appState.coreVersionInfo?.releaseChannel == 'development' &&
-                  _currentPageKey != 'about')
-                const AppUpdateBanner(),
-              Expanded(
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 100),
-                  child: SizedBox.expand(
-                    key: ValueKey(_currentPageKey),
-                    child: pageDefinitions[pageIndex].buildContent(),
-                  ),
-                ),
+    final isCompact = MediaQuery.sizeOf(context).width < 680;
+
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) async {
+        if (didPop) return;
+        final navigator = Navigator.of(context);
+        if (navigator.canPop()) {
+          navigator.pop();
+          return;
+        }
+        if (appState.onBackPressed?.call() == true) {
+          return;
+        }
+        if (_currentPageKey != 'home') {
+          setState(() {
+            _currentPageKey = 'home';
+          });
+          return;
+        }
+        final shouldExit = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('Выход из YAAS'),
+            content: const Text('Закрыть приложение?'),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(false),
+                child: const Text('Отмена'),
               ),
-              const StatusBar(),
+              FilledButton(
+                onPressed: () => Navigator.of(ctx).pop(true),
+                child: const Text('Выйти'),
+              ),
             ],
           ),
+        );
+        if (shouldExit == true) {
+          SystemNavigator.pop();
+        }
+      },
+      child: Scaffold(
+        resizeToAvoidBottomInset: false,
+        body: Row(
+          children: [
+          if (!isCompact)
+            SafeArea(
+              child: NavigationRail(
+                backgroundColor:
+                    Theme.of(context).colorScheme.surfaceContainerLow,
+                labelType: labelType,
+                destinations: destinations,
+                selectedIndex: pageIndex,
+                onDestinationSelected: (index) => setState(
+                  () => _currentPageKey = pageDefinitions[index].key,
+                ),
+              ),
+            ),
+          Expanded(
+            child: Column(
+              children: [
+                if (isCompact || Platform.isAndroid)
+                  const SafeArea(
+                    bottom: false,
+                    child: StatusBar(transparentHeader: true),
+                  ),
+                if (!Platform.isAndroid &&
+                    appState.coreVersionInfo?.releaseChannel == 'development' &&
+                    _currentPageKey != 'about')
+                  const AppUpdateBanner(),
+                Expanded(
+                  child: MediaQuery.removePadding(
+                    context: context,
+                    removeTop: isCompact || Platform.isAndroid,
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 100),
+                      child: SizedBox.expand(
+                        key: ValueKey(_currentPageKey),
+                        child: pageDefinitions[pageIndex].buildContent(),
+                      ),
+                    ),
+                  ),
+                ),
+                if (!isCompact && !Platform.isAndroid) const StatusBar(),
+              ],
+            ),
+          ),
+        ],
+      ),
+      bottomNavigationBar: isCompact
+          ? _buildCompactBottomBar(context, l10n, pageDefinitions)
+          : null,
+      ),
+    );
+  }
+
+  Widget _buildCompactBottomBar(
+    BuildContext context,
+    AppLocalizations l10n,
+    List<AppPageDefinition> pageDefinitions,
+  ) {
+    const primaryKeys = ['home', 'manage', 'download'];
+    final primaryPages = <AppPageDefinition>[];
+    for (final k in primaryKeys) {
+      for (final p in pageDefinitions) {
+        if (p.key == k) {
+          primaryPages.add(p);
+          break;
+        }
+      }
+    }
+    final overflowPages = pageDefinitions
+        .where((p) => !primaryKeys.contains(p.key))
+        .toList();
+
+    final primaryIndex =
+        primaryPages.indexWhere((p) => p.key == _currentPageKey);
+    final selectedIndex = primaryIndex >= 0 ? primaryIndex : primaryPages.length;
+
+    return NavigationBar(
+      selectedIndex: selectedIndex,
+      labelBehavior: NavigationDestinationLabelBehavior.onlyShowSelected,
+      onDestinationSelected: (index) {
+        if (index < primaryPages.length) {
+          setState(() {
+            _currentPageKey = primaryPages[index].key;
+          });
+        } else {
+          _showOverflowNavigationSheet(context, l10n, overflowPages);
+        }
+      },
+      destinations: [
+        ...primaryPages.map(
+          (p) => NavigationDestination(
+            icon: Icon(p.icon),
+            label: p.label(l10n),
+          ),
         ),
+        if (overflowPages.isNotEmpty)
+          const NavigationDestination(
+            icon: Icon(Icons.menu),
+            label: 'Ещё',
+          ),
       ],
-    ));
+    );
+  }
+
+  void _showOverflowNavigationSheet(
+    BuildContext context,
+    AppLocalizations l10n,
+    List<AppPageDefinition> overflowPages,
+  ) {
+    const quickKeys = {'sideload', 'downloads', 'backups', 'donate'};
+    final filteredOverflow = overflowPages
+        .where((p) => p.key != 'logs' && p.key != 'about')
+        .toList();
+    final quickPages =
+        filteredOverflow.where((p) => quickKeys.contains(p.key)).toList();
+    final utilityPages =
+        filteredOverflow.where((p) => !quickKeys.contains(p.key)).toList();
+
+    showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheetContext) {
+        final theme = Theme.of(sheetContext);
+        final colors = theme.colorScheme;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (quickPages.isNotEmpty) ...[
+                  GridView.count(
+                    crossAxisCount: 2,
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    childAspectRatio: 2.6,
+                    children: quickPages.map((page) {
+                      final selected = page.key == _currentPageKey;
+                      return Material(
+                        color: selected
+                            ? colors.secondaryContainer
+                            : colors.surfaceContainerHighest
+                                .withValues(alpha: 0.55),
+                        borderRadius: BorderRadius.circular(14),
+                        clipBehavior: Clip.antiAlias,
+                        child: InkWell(
+                          onTap: () {
+                            Navigator.of(sheetContext).pop();
+                            setState(() {
+                              _currentPageKey = page.key;
+                            });
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  page.icon,
+                                  size: 20,
+                                  color: selected
+                                      ? colors.onSecondaryContainer
+                                      : colors.primary,
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Text(
+                                    page.label(l10n),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: theme.textTheme.labelLarge?.copyWith(
+                                      color: selected
+                                          ? colors.onSecondaryContainer
+                                          : colors.onSurface,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 12),
+                  const Divider(height: 1),
+                  const SizedBox(height: 6),
+                ],
+                ...utilityPages.map((page) {
+                  final selected = page.key == _currentPageKey;
+                  return ListTile(
+                    dense: true,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    leading: Icon(
+                      page.icon,
+                      color: selected ? colors.primary : null,
+                    ),
+                    title: Text(page.label(l10n)),
+                    selected: selected,
+                    onTap: () {
+                      Navigator.of(sheetContext).pop();
+                      setState(() {
+                        _currentPageKey = page.key;
+                      });
+                    },
+                  );
+                }),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   int? _pageIndexForKey(
@@ -412,5 +701,16 @@ class _SinglePageState extends State<SinglePage> {
       }
     }
     return null;
+  }
+}
+
+class _SpringScrollBehavior extends MaterialScrollBehavior {
+  const _SpringScrollBehavior();
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) {
+    return const BouncingScrollPhysics(
+      parent: AlwaysScrollableScrollPhysics(),
+    );
   }
 }

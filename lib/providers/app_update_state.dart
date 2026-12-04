@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter/foundation.dart';
@@ -37,8 +38,10 @@ class AppUpdateState extends ChangeNotifier {
       _saveError = error;
       notifyListeners();
     });
-    (requestSnapshot ??
-        () => const GetAppUpdateStateRequest().sendSignalToRust())();
+    if (!Platform.isAndroid) {
+      (requestSnapshot ??
+          () => const GetAppUpdateStateRequest().sendSignalToRust())();
+    }
   }
 
   final SettingsState _settings;
@@ -124,7 +127,8 @@ class AppUpdateState extends ChangeNotifier {
   }
 
   void _maybeCheckOnStartup() {
-    if (_startupHandled ||
+    if (Platform.isAndroid ||
+        _startupHandled ||
         !_settings.hasLoaded ||
         _settings.error != null ||
         !synchronized) {

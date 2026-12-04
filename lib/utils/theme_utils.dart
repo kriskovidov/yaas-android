@@ -12,6 +12,9 @@ ThemeData buildAppTheme(ColorScheme scheme) {
   return ThemeData(
     colorScheme: scheme,
     useMaterial3: true,
+    appBarTheme: const AppBarTheme(
+      scrolledUnderElevation: 0,
+    ),
     cardTheme: CardThemeData(
       elevation: 0,
       color: scheme.surfaceContainerLow,

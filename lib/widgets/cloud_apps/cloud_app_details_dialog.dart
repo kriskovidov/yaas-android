@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:video_player/video_player.dart';
@@ -16,6 +17,7 @@ import '../../src/l10n/app_localizations.dart';
 import '../../providers/device_state.dart';
 import '../../providers/cloud_apps_state.dart';
 import '../../utils/utils.dart';
+import '../common/no_device_connected_indicator.dart';
 import 'cloud_app_list.dart';
 
 class CloudAppDetailsDialog extends StatefulWidget {
@@ -24,11 +26,13 @@ class CloudAppDetailsDialog extends StatefulWidget {
     required this.cachedApp,
     required this.onDownload,
     required this.onInstall,
+    this.asScreen = false,
   });
 
   final CachedAppData cachedApp;
   final void Function(String fullName, String truePackageName) onDownload;
   final Future<void> Function(BuildContext context) onInstall;
+  final bool asScreen;
 
   @override
   State<CloudAppDetailsDialog> createState() => _CloudAppDetailsDialogState();
@@ -50,6 +54,8 @@ class _CloudAppDetailsDialogState extends State<CloudAppDetailsDialog> {
   final int _pageSize = 5;
   int _pageIndex = 0;
   _ReviewSort _sort = _ReviewSort.helpful;
+  bool _descriptionExpanded = false;
+  final ValueNotifier<int> _reviewsRevision = ValueNotifier<int>(0);
 
   @override
   void initState() {
@@ -102,6 +108,7 @@ class _CloudAppDetailsDialogState extends State<CloudAppDetailsDialog> {
         _reviewsError = message.error;
         _reviewsLoading = false;
       });
+      _reviewsRevision.value++;
     });
 
     GetAppDetailsRequest(
@@ -114,6 +121,7 @@ class _CloudAppDetailsDialogState extends State<CloudAppDetailsDialog> {
     _sub?.cancel();
     _reviewsSub?.cancel();
     _descScrollController.dispose();
+    _reviewsRevision.dispose();
     super.dispose();
   }
 
@@ -126,6 +134,310 @@ class _CloudAppDetailsDialogState extends State<CloudAppDetailsDialog> {
     final effectiveTitle =
         _details?.displayName ?? widget.cachedApp.app.appName;
     final showRating = _details != null && !_details!.notFound;
+
+    if (widget.asScreen) {
+      final mediaWidth = MediaQuery.sizeOf(context).width - 32;
+      final mediaHeight = (mediaWidth * 9 / 16).clamp(160.0, 240.0);
+      final isDark = theme.brightness == Brightness.dark;
+      final navBarColor = theme.colorScheme.surfaceContainer;
+      final appId = _details?.appId ?? '';
+      final hasMetaInfo = showRating &&
+          (_details?.ratingAverage != null ||
+              (_details?.description?.trim().isNotEmpty ?? false) ||
+              appId.isNotEmpty);
+      final hasDescription =
+          showRating && (_details?.description?.trim().isNotEmpty ?? false);
+      final hasReviews =
+          showRating && appId.isNotEmpty && (_reviewsTotal ?? 0) > 0;
+
+      return AnnotatedRegion<SystemUiOverlayStyle>(
+        value: SystemUiOverlayStyle(
+          systemNavigationBarColor: navBarColor,
+          systemNavigationBarDividerColor: navBarColor,
+          systemNavigationBarIconBrightness:
+              isDark ? Brightness.light : Brightness.dark,
+          systemNavigationBarContrastEnforced: false,
+        ),
+        child: Scaffold(
+          appBar: AppBar(
+            titleSpacing: 0,
+            title: const Text('О приложении'),
+            actions: [
+              IconButton(
+                icon: const Icon(Icons.copy),
+                tooltip: l10n.commonCopy,
+                onPressed: () {
+                  final text = _buildCopyBuffer(l10n, effectiveTitle);
+                  copyToClipboard(context, text);
+                },
+              ),
+            ],
+          ),
+          body: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : SizedBox.expand(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Center(
+                          child: _CloudAppMedia(
+                            truePackageName:
+                                widget.cachedApp.app.truePackageName,
+                            width: mediaWidth,
+                            height: mediaHeight,
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        Text(
+                          effectiveTitle,
+                          style: textTheme.titleLarge?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          widget.cachedApp.app.fullName,
+                          style: textTheme.bodySmall?.copyWith(
+                            color: textTheme.bodySmall?.color
+                                ?.withValues(alpha: 0.7),
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          widget.cachedApp.app.packageName,
+                          style: textTheme.bodySmall?.copyWith(
+                            color: textTheme.bodySmall?.color
+                                ?.withValues(alpha: 0.6),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 6,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.download_outlined, size: 16),
+                                const SizedBox(width: 6),
+                                Text(widget.cachedApp.formattedSize),
+                              ],
+                            ),
+                            if (showRating && _details!.ratingAverage != null)
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(Icons.star_rate_rounded,
+                                      size: 18, color: Colors.amber),
+                                  const SizedBox(width: 4),
+                                  Text(_formatRating(_details!.ratingAverage!)),
+                                  if (_details!.ratingCount != null) ...[
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      '(${_details!.ratingCount})',
+                                      style: textTheme.bodySmall?.copyWith(
+                                        color: textTheme.bodySmall?.color
+                                            ?.withValues(alpha: 0.7),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            _buildPopularityChip(context),
+                          ],
+                        ),
+                        if (hasMetaInfo && appId.isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: OutlinedButton.icon(
+                              onPressed: () => _openExternalUrl(
+                                context,
+                                'https://www.meta.com/experiences/$appId',
+                              ),
+                              icon: const Icon(Icons.open_in_new, size: 18),
+                              label: const Text('Открыть в магазине'),
+                            ),
+                          ),
+                        ],
+                        if (_details?.error != null) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            _details!.error!,
+                            style: textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.error,
+                            ),
+                          ),
+                        ],
+                        if (hasDescription) ...[
+                          const SizedBox(height: 14),
+                          Material(
+                            color: theme.colorScheme.surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(14),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onTap: () => setState(() =>
+                                  _descriptionExpanded = !_descriptionExpanded),
+                              child: Padding(
+                                padding: const EdgeInsets.all(14),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            'Описание',
+                                            style: textTheme.titleSmall
+                                                ?.copyWith(
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                        AnimatedRotation(
+                                          turns: _descriptionExpanded ? 0.5 : 0,
+                                          duration:
+                                              const Duration(milliseconds: 180),
+                                          child: const Icon(Icons.expand_more),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
+                                    if (_descriptionExpanded)
+                                      _buildDescriptionContent(
+                                        context,
+                                        _details!.description!,
+                                        textTheme.bodyMedium,
+                                      )
+                                    else
+                                      ShaderMask(
+                                        shaderCallback: (bounds) =>
+                                            const LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          colors: [
+                                            Colors.white,
+                                            Colors.white,
+                                            Colors.transparent,
+                                          ],
+                                          stops: [0.0, 0.55, 1.0],
+                                        ).createShader(bounds),
+                                        blendMode: BlendMode.dstIn,
+                                        child: Text(
+                                          _details!.description!
+                                              .replaceAll(
+                                                  RegExp(r'!\[.*?\]\(.*?\)'), '')
+                                              .trim(),
+                                          maxLines: 3,
+                                          overflow: TextOverflow.clip,
+                                          style: textTheme.bodyMedium,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (hasReviews) ...[
+                          const SizedBox(height: 12),
+                          Material(
+                            color: theme.colorScheme.surfaceContainerLow,
+                            borderRadius: BorderRadius.circular(14),
+                            clipBehavior: Clip.antiAlias,
+                            child: ListTile(
+                              leading: const Icon(Icons.reviews_outlined),
+                              title: Text(
+                                '${l10n.detailsReviewsTitle} ($_reviewsTotal)',
+                                style: textTheme.titleSmall?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              trailing: const Icon(Icons.chevron_right),
+                              onTap: () => _openReviewsPage(context),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+          bottomNavigationBar: Material(
+            color: navBarColor,
+            elevation: 2,
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                child: Row(
+                  children: [
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 12),
+                      ),
+                      onPressed: () => widget.onDownload(
+                        widget.cachedApp.app.fullName,
+                        widget.cachedApp.app.truePackageName,
+                      ),
+                      icon: const Icon(Icons.download, size: 18),
+                      label: Text(l10n.downloadToComputer),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Consumer<DeviceState>(
+                        builder: (context, deviceState, _) {
+                          final connected = deviceState.isConnected;
+                          return FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 12),
+                              backgroundColor: connected
+                                  ? null
+                                  : theme.colorScheme.surfaceContainerHighest,
+                              foregroundColor: connected
+                                  ? null
+                                  : theme.colorScheme.onSurfaceVariant,
+                            ),
+                            onPressed: connected
+                                ? () => widget.onInstall(context)
+                                : () {
+                                    Navigator.of(context).push(
+                                      MaterialPageRoute(
+                                        builder: (_) => Scaffold(
+                                          appBar: AppBar(
+                                            titleSpacing: 0,
+                                            title: const Text(
+                                                'Подключение к устройству'),
+                                          ),
+                                          body: const SafeArea(
+                                            top: false,
+                                            child: NoDeviceConnectedIndicator(),
+                                          ),
+                                        ),
+                                      ),
+                                    );
+                                  },
+                            icon: const Icon(Icons.install_mobile, size: 18),
+                            label: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(l10n.downloadAndInstall),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
 
     return AlertDialog(
       title: Column(
@@ -506,7 +818,35 @@ class _CloudAppDetailsDialogState extends State<CloudAppDetailsDialog> {
     return _MediaKind.other;
   }
 
-  Widget _buildReviewsSection(BuildContext context) {
+  void _openReviewsPage(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(
+            titleSpacing: 0,
+            title: Text(l10n.detailsReviewsTitle),
+          ),
+          body: SafeArea(
+            top: false,
+            child: ValueListenableBuilder<int>(
+              valueListenable: _reviewsRevision,
+              builder: (ctx, _, __) {
+                return SizedBox.expand(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+                    child: _buildReviewsSection(ctx, showHeader: false),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildReviewsSection(BuildContext context, {bool showHeader = true}) {
     final details = _details;
     if (details == null || details.notFound) {
       return const SizedBox.shrink();
@@ -549,39 +889,47 @@ class _CloudAppDetailsDialogState extends State<CloudAppDetailsDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // Sorting selector
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
               children: [
-                Text(l10n.reviewsSortBy, style: textTheme.bodySmall),
-                const SizedBox(width: 8),
-                DropdownButton<_ReviewSort>(
-                  value: _sort,
-                  onChanged: (v) {
-                    if (v != null && v != _sort) {
-                      setState(() {
-                        _sort = v;
-                        _lastSort = v; // remember selection
-                        _pageIndex = 0;
-                        _reviewsLoading = true;
-                      });
-                      _fetchReviews();
-                    }
-                  },
-                  items: [
-                    DropdownMenuItem(
-                      value: _ReviewSort.helpful,
-                      child: Text(l10n.reviewsSortHelpful),
-                    ),
-                    DropdownMenuItem(
-                      value: _ReviewSort.newest,
-                      child: Text(l10n.reviewsSortNewest),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(l10n.reviewsSortBy, style: textTheme.bodySmall),
+                    const SizedBox(width: 8),
+                    DropdownButton<_ReviewSort>(
+                      value: _sort,
+                      onChanged: (v) {
+                        if (v != null && v != _sort) {
+                          setState(() {
+                            _sort = v;
+                            _lastSort = v;
+                            _pageIndex = 0;
+                            _reviewsLoading = true;
+                          });
+                          _reviewsRevision.value++;
+                          _fetchReviews();
+                        }
+                      },
+                      items: [
+                        DropdownMenuItem(
+                          value: _ReviewSort.helpful,
+                          child: Text(l10n.reviewsSortHelpful),
+                        ),
+                        DropdownMenuItem(
+                          value: _ReviewSort.newest,
+                          child: Text(l10n.reviewsSortNewest),
+                        ),
+                      ],
                     ),
                   ],
                 ),
-                const Spacer(),
-                if (appId.isNotEmpty)
+                if (appId.isNotEmpty && !widget.asScreen)
                   TextButton.icon(
-                    icon: const Icon(Icons.open_in_new),
+                    icon: const Icon(Icons.open_in_new, size: 18),
                     label: Text(l10n.reviewsReadAll),
                     onPressed: () => _openExternalUrl(
                         context, 'https://www.meta.com/experiences/$appId'),
@@ -604,6 +952,10 @@ class _CloudAppDetailsDialogState extends State<CloudAppDetailsDialog> {
           ],
         );
       }
+    }
+
+    if (!showHeader) {
+      return body;
     }
 
     return Column(
@@ -668,6 +1020,7 @@ class _CloudAppDetailsDialogState extends State<CloudAppDetailsDialog> {
                 _pageIndex -= 1;
                 _reviewsLoading = true;
               });
+              _reviewsRevision.value++;
               _fetchReviews();
             }
           : null,
@@ -692,6 +1045,7 @@ class _CloudAppDetailsDialogState extends State<CloudAppDetailsDialog> {
                     _pageIndex = entry - 1;
                     _reviewsLoading = true;
                   });
+                  _reviewsRevision.value++;
                   _fetchReviews();
                 },
                 child: Text('$entry'),
@@ -710,6 +1064,7 @@ class _CloudAppDetailsDialogState extends State<CloudAppDetailsDialog> {
                 _pageIndex += 1;
                 _reviewsLoading = true;
               });
+              _reviewsRevision.value++;
               _fetchReviews();
             }
           : null,

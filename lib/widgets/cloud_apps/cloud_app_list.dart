@@ -1,5 +1,7 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../../providers/cloud_apps_state.dart';
 import '../../providers/device_state.dart';
 import '../../src/bindings/bindings.dart';
 import '../../providers/settings_state.dart';
@@ -65,33 +67,45 @@ class CloudAppList extends StatelessWidget {
       );
     }
 
-    return ListView.builder(
-      controller: scrollController,
-      padding: listPadding,
-      itemCount: apps.length,
-      prototypeItem: CloudAppListItem(
-        cachedApp: apps.first,
-        isSelected: selectedFullNames.contains(apps.first.app.fullName),
-        onSelectionChanged: (selected) =>
-            onSelectionChanged?.call(apps.first.app.fullName),
-        showCheckbox: showCheckboxes,
-        onDownload: onDownload,
-        onInstall: onInstall,
+    final isCompact = MediaQuery.sizeOf(context).width < 680;
+    return ClipRect(
+      child: RefreshIndicator(
+        onRefresh: () async {
+          context.read<CloudAppsState>().refresh();
+          await Future.delayed(const Duration(milliseconds: 600));
+        },
+        child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
+        controller: scrollController,
+        padding: listPadding,
+        itemCount: apps.length,
+        prototypeItem: isCompact
+            ? null
+            : CloudAppListItem(
+                cachedApp: apps.first,
+                isSelected: selectedFullNames.contains(apps.first.app.fullName),
+                onSelectionChanged: (selected) =>
+                    onSelectionChanged?.call(apps.first.app.fullName),
+                showCheckbox: showCheckboxes,
+                onDownload: onDownload,
+                onInstall: onInstall,
+              ),
+        addAutomaticKeepAlives: false,
+        addRepaintBoundaries: true,
+        itemBuilder: (context, index) {
+          final cachedApp = apps[index];
+          return CloudAppListItem(
+            cachedApp: cachedApp,
+            isSelected: selectedFullNames.contains(cachedApp.app.fullName),
+            onSelectionChanged: (selected) =>
+                onSelectionChanged?.call(cachedApp.app.fullName),
+            showCheckbox: showCheckboxes,
+            onDownload: onDownload,
+            onInstall: onInstall,
+          );
+        },
       ),
-      addAutomaticKeepAlives: false,
-      addRepaintBoundaries: true,
-      itemBuilder: (context, index) {
-        final cachedApp = apps[index];
-        return CloudAppListItem(
-          cachedApp: cachedApp,
-          isSelected: selectedFullNames.contains(cachedApp.app.fullName),
-          onSelectionChanged: (selected) =>
-              onSelectionChanged?.call(cachedApp.app.fullName),
-          showCheckbox: showCheckboxes,
-          onDownload: onDownload,
-          onInstall: onInstall,
-        );
-      },
+    ),
     );
   }
 }
@@ -120,8 +134,38 @@ class CloudAppListItem extends StatelessWidget {
     final textTheme = theme.textTheme;
     final l10n = AppLocalizations.of(context);
 
+    final isCompact = MediaQuery.sizeOf(context).width < 680;
+
+    void openDetails() {
+      if (isCompact || Platform.isAndroid) {
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => CloudAppDetailsDialog(
+              cachedApp: cachedApp,
+              onDownload: onDownload,
+              onInstall: _handleInstall,
+              asScreen: true,
+            ),
+          ),
+        );
+      } else {
+        showDialog(
+          context: context,
+          builder: (context) => CloudAppDetailsDialog(
+            cachedApp: cachedApp,
+            onDownload: onDownload,
+            onInstall: _handleInstall,
+          ),
+        );
+      }
+    }
+
     return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
+      clipBehavior: Clip.antiAlias,
+      margin: EdgeInsets.symmetric(
+        horizontal: isCompact ? 12 : 16,
+        vertical: isCompact ? 3 : 2,
+      ),
       child: SizedBox(
         child: ContextMenuRegion(
           menuItems: (ctx) => [
@@ -142,9 +186,109 @@ class CloudAppListItem extends StatelessWidget {
               child: Text(l10n.copyPackageName),
             ),
           ],
-          onPrimaryTap:
-              showCheckbox ? () => onSelectionChanged(!isSelected) : null,
-          child: ListTile(
+          onPrimaryTap: showCheckbox
+              ? () => onSelectionChanged(!isSelected)
+              : isCompact
+                  ? openDetails
+                  : null,
+          child: isCompact
+              ? InkWell(
+                  onTap: showCheckbox
+                      ? () => onSelectionChanged(!isSelected)
+                      : openDetails,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            if (showCheckbox)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 6),
+                                child: Checkbox(
+                                  value: isSelected,
+                                  onChanged: (value) =>
+                                      onSelectionChanged(value ?? false),
+                                ),
+                              ),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    cachedApp.app.fullName,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: textTheme.titleSmall?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    cachedApp.app.packageName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: textTheme.bodySmall?.copyWith(
+                                      color: textTheme.bodySmall?.color
+                                          ?.withValues(alpha: 0.65),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Consumer<SettingsState>(
+                              builder: (context, settings, _) {
+                                final original = cachedApp.app.truePackageName;
+                                final fav = settings.isFavorite(original);
+                                return IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  icon: Icon(
+                                    fav
+                                        ? Icons.star_rounded
+                                        : Icons.star_outline_rounded,
+                                    color: fav
+                                        ? Theme.of(context).colorScheme.tertiary
+                                        : null,
+                                  ),
+                                  tooltip: fav
+                                      ? l10n.removeFromFavorites
+                                      : l10n.addToFavorites,
+                                  onPressed: () => settings.toggleFavorite(
+                                      original,
+                                      value: !fav),
+                                );
+                              },
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              l10n.sizeAndDate(
+                                cachedApp.formattedSize,
+                                cachedApp.formattedDate,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.bodySmall?.copyWith(
+                                color: textTheme.bodySmall?.color
+                                    ?.withValues(alpha: 0.65),
+                              ),
+                            ),
+                            _InstalledStatusBadge(app: cachedApp.app),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : ListTile(
             // minVerticalPadding: 0,
             leading: showCheckbox
                 ? Checkbox(

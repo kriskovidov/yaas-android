@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import '../../utils/sideload_utils.dart';
+import '../../utils/android_service.dart';
 import '../../src/bindings/bindings.dart';
 import '../../src/l10n/app_localizations.dart';
 import '../../providers/device_state.dart';
@@ -232,6 +233,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           onPressed: _openDownloadsRoot,
           icon: const Icon(Icons.folder_open),
         ),
+        if (MediaQuery.sizeOf(context).width < 680) const Spacer(),
         _buildSortButton(),
         IconButton(
           tooltip: l10n.refresh,
@@ -245,17 +247,24 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
               ? Center(child: Text(_error!))
               : _entries.isEmpty
                   ? Center(child: Text(l10n.noDownloadsFound))
-                  : ListView.builder(
-                      controller: _scrollController,
-                      padding: _listPadding,
-                      itemCount: entries.length,
-                      itemBuilder: (context, index) => _DownloadTile(
-                        entry: entries[index],
-                        newestDownloadedForPackage: _latestDownloadedByPackage[
-                            entries[index].packageName ?? ''],
-                        onInstall: () => _installEntry(entries[index]),
-                        onOpenFolder: () => _openFolder(entries[index].path),
-                        onDelete: () => _confirmAndDelete(entries[index]),
+                  : ClipRect(
+                      child: RefreshIndicator(
+                        onRefresh: _refresh,
+                        child: ListView.builder(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          controller: _scrollController,
+                          padding: _listPadding,
+                          itemCount: entries.length,
+                          itemBuilder: (context, index) => _DownloadTile(
+                            entry: entries[index],
+                            newestDownloadedForPackage:
+                                _latestDownloadedByPackage[
+                                    entries[index].packageName ?? ''],
+                            onInstall: () => _installEntry(entries[index]),
+                            onOpenFolder: () => _openFolder(entries[index].path),
+                            onDelete: () => _confirmAndDelete(entries[index]),
+                          ),
+                        ),
                       ),
                     ),
     );
@@ -263,7 +272,17 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
 
   Future<void> _openFolder(String folderPath) async {
     try {
-      if (Platform.isLinux) {
+      if (Platform.isAndroid) {
+        final res = await AndroidService.openFolder(folderPath);
+        if (res['success'] != true && mounted) {
+          final l10n = AppLocalizations.of(context);
+          SideloadUtils.showInfoToast(
+            context,
+            'Загрузки',
+            l10n.folderPathCopied,
+          );
+        }
+      } else if (Platform.isLinux) {
         await Process.run('xdg-open', [folderPath]);
       } else if (Platform.isMacOS) {
         await Process.run('open', [folderPath]);
@@ -430,10 +449,64 @@ class _DownloadTile extends StatelessWidget {
     );
     final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
 
+    final isCompact = MediaQuery.sizeOf(context).width < 680;
     return Card(
-      margin: _cardMargin,
+      margin: isCompact
+          ? const EdgeInsets.symmetric(horizontal: 12, vertical: 3)
+          : _cardMargin,
       child: LayoutBuilder(
         builder: (context, constraints) {
+          if (isCompact) {
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 10, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    entry.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (metadata.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      metadata,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: metadataStyle?.copyWith(fontSize: 12),
+                    ),
+                  ],
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 4,
+                    children: [dateText, sizeText],
+                  ),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      _InstalledDownloadBadge(entry: entry),
+                      _DownloadedNewerBadge(
+                        entry: entry,
+                        newestDownloadedForPackage: newestDownloadedForPackage,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      _buildActions(context, l10n),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          }
           final showColumns = constraints.maxWidth >= 1000 * textScale;
           return Padding(
             padding: _cardPadding,

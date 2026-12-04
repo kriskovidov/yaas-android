@@ -7,9 +7,12 @@ import '../common/page_scaffold.dart';
 import '../../providers/log_state.dart';
 import '../../src/bindings/bindings.dart';
 import '../../src/l10n/app_localizations.dart';
+import '../../utils/android_service.dart';
 
 class LogsScreen extends StatefulWidget {
-  const LogsScreen({super.key});
+  final bool showBackButton;
+
+  const LogsScreen({super.key, this.showBackButton = false});
 
   @override
   State<LogsScreen> createState() => _LogsScreenState();
@@ -79,6 +82,9 @@ class _LogsScreenState extends State<LogsScreen> {
   Widget build(BuildContext context) {
     return PageScaffold(
       title: AppLocalizations.of(context).navLogs,
+      standalone: widget.showBackButton,
+      onBack:
+          widget.showBackButton ? () => Navigator.of(context).pop() : null,
       actions: [
         Expanded(
           child: Align(
@@ -215,10 +221,8 @@ class _LogsScreenState extends State<LogsScreen> {
     return Consumer<LogState>(
       builder: (context, logState, child) {
         final l10n = AppLocalizations.of(context);
-        return Wrap(
-          spacing: 8,
-          runSpacing: 4,
-          children: [
+        final isCompact = MediaQuery.sizeOf(context).width < 680;
+        final children = <Widget>[
             // Log level filters
             for (final level in LogLevel.values)
               FilterChip(
@@ -326,7 +330,21 @@ class _LogsScreenState extends State<LogsScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
               ),
             ),
-          ],
+        ];
+        if (isCompact) {
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Row(
+              spacing: 8,
+              children: children,
+            ),
+          );
+        }
+        return Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: children,
         );
       },
     );
@@ -398,7 +416,7 @@ class _LogsScreenState extends State<LogsScreen> {
       child: InkWell(
         onTap: () => _showLogDetails(log),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(
             border: Border(
               left: BorderSide(
@@ -407,7 +425,71 @@ class _LogsScreenState extends State<LogsScreen> {
               ),
             ),
           ),
-          child: Row(
+          child: MediaQuery.sizeOf(context).width < 680
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          _formatTimestamp(log.timestamp),
+                          style:
+                              Theme.of(context).textTheme.bodySmall?.copyWith(
+                                    color: cs.onSurfaceVariant,
+                                    fontFamily: 'monospace',
+                                    fontSize: 10,
+                                  ),
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 5, vertical: 1),
+                          decoration: BoxDecoration(
+                            color: log.levelColor.withValues(alpha: 0.2),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            log.levelString,
+                            style:
+                                Theme.of(context).textTheme.bodySmall?.copyWith(
+                                      color: log.levelColor,
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 9,
+                                    ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            log.target,
+                            style:
+                                Theme.of(context).textTheme.bodySmall?.copyWith(
+                                      color: cs.primary,
+                                      fontFamily: 'monospace',
+                                      fontSize: 10,
+                                    ),
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      displayMessage,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            fontFamily: 'monospace',
+                            fontSize: 11,
+                            fontStyle: isSpecialMessage ? FontStyle.italic : null,
+                            color: isSpecialMessage
+                                ? cs.onSurfaceVariant
+                                : (isLight ? cs.onSurface : null),
+                          ),
+                      maxLines: 4,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ],
+                )
+              : Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               // Timestamp
@@ -1027,7 +1109,18 @@ class _LogsScreenState extends State<LogsScreen> {
       final logsPath = response.message.path;
 
       try {
-        if (Platform.isLinux) {
+        if (Platform.isAndroid) {
+          final res = await AndroidService.openFolder(logsPath);
+          if (res['success'] != true && mounted) {
+            Clipboard.setData(ClipboardData(text: logsPath));
+            final l10n = AppLocalizations.of(context);
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(l10n.logsOpenNotSupported(logsPath)),
+              ),
+            );
+          }
+        } else if (Platform.isLinux) {
           await Process.run('xdg-open', [logsPath]);
         } else if (Platform.isMacOS) {
           await Process.run('open', [logsPath]);

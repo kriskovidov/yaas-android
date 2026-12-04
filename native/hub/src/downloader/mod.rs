@@ -6,7 +6,7 @@ pub(crate) mod controller;
 pub(crate) mod download_metadata;
 mod http_cache;
 pub(crate) mod manager;
-mod rclone;
+pub(crate) mod rclone;
 mod repo;
 mod session;
 pub(crate) use session::DownloaderSession;

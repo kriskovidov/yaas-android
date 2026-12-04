@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:proper_filesize/proper_filesize.dart';
 import 'package:flutter/services.dart';
@@ -8,13 +9,20 @@ import '../../providers/device_state.dart';
 import '../../providers/adb_state.dart';
 import '../../src/l10n/app_localizations.dart';
 import '../../providers/task_state.dart';
+import '../../utils/android_service.dart';
 import '../../utils/utils.dart';
 import '../dialogs/task_list_dialog.dart';
 import '../dialogs/connection_diagnostics_dialog.dart';
 import 'animated_refresh_button.dart';
+import 'no_device_connected_indicator.dart';
 
 class StatusBar extends StatelessWidget {
-  const StatusBar({super.key});
+  final bool transparentHeader;
+
+  const StatusBar({
+    super.key,
+    this.transparentHeader = false,
+  });
 
   Widget _buildConnectionStatus(
     BuildContext context,
@@ -64,11 +72,24 @@ class StatusBar extends StatelessWidget {
     final addr = deviceState.deviceSerial;
     final trueSerial = deviceState.deviceTrueSerial;
 
-    final tooltip = isWireless
+    final isUsbBridge = Platform.isAndroid &&
+        (addr == AndroidService.activeUsbBridgeAddress ||
+            addr.startsWith('127.0.0.1:'));
+    final displayWireless = isWireless && !isUsbBridge;
+
+    final tooltip = displayWireless
         ? l10n.statusDeviceInfoWireless(name, addr, trueSerial)
         : l10n.statusDeviceInfo(name, trueSerial);
 
-    final label = isWireless ? '$name · $addr ($trueSerial)' : '$name · $addr';
+    final label = (Platform.isAndroid || MediaQuery.sizeOf(context).width < 680)
+        ? (isUsbBridge
+            ? '$name · USB'
+            : (displayWireless ? '$name · Wi-Fi' : '$name · USB'))
+        : (displayWireless
+            ? '$name · $addr ($trueSerial)'
+            : isUsbBridge
+                ? '$name · USB ($trueSerial)'
+                : '$name · $addr');
 
     return _DeviceSwitcherLabel(
       tooltip: tooltip,
@@ -197,16 +218,88 @@ class StatusBar extends StatelessWidget {
     final hasRecentTasks = recentTasks.isNotEmpty;
     final failedCount = taskState.failedTaskCount;
 
+    if (Platform.isAndroid) {
+      final label = hasActiveTasks
+          ? l10n.activeTasks(activeTasks.length)
+          : failedCount > 0
+              ? l10n.failedTasks(failedCount)
+              : l10n.viewTasks;
+      final icon = hasActiveTasks
+          ? const SizedBox(
+              width: 14,
+              height: 14,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : Icon(
+              failedCount > 0
+                  ? Icons.error_outline
+                  : hasRecentTasks
+                      ? Icons.task_alt
+                      : Icons.check_circle_outline,
+              size: 16,
+              color: failedCount > 0
+                  ? Theme.of(context).colorScheme.error
+                  : Theme.of(context).colorScheme.onSurface,
+            );
+
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: FilledButton.tonalIcon(
+          style: FilledButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 0),
+            minimumSize: const Size(0, 32),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          onPressed: () {
+            final isMobile =
+                Platform.isAndroid || MediaQuery.sizeOf(context).width < 680;
+            if (isMobile) {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => TaskListDialog(
+                    initialTabIndex: hasActiveTasks ? 0 : 1,
+                    asScreen: true,
+                  ),
+                ),
+              );
+            } else {
+              showDialog(
+                context: context,
+                builder: (context) => TaskListDialog(
+                  initialTabIndex: hasActiveTasks ? 0 : 1,
+                ),
+              );
+            }
+          },
+          icon: icon,
+          label: Text(label, style: const TextStyle(fontSize: 13)),
+        ),
+      );
+    }
+
     return Material(
       color: Colors.transparent,
       child: InkWell(
         onTap: () {
-          showDialog(
-            context: context,
-            builder: (context) => TaskListDialog(
-              initialTabIndex: hasActiveTasks ? 0 : 1,
-            ),
-          );
+          final isMobile =
+              Platform.isAndroid || MediaQuery.sizeOf(context).width < 680;
+          if (isMobile) {
+            Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => TaskListDialog(
+                  initialTabIndex: hasActiveTasks ? 0 : 1,
+                  asScreen: true,
+                ),
+              ),
+            );
+          } else {
+            showDialog(
+              context: context,
+              builder: (context) => TaskListDialog(
+                initialTabIndex: hasActiveTasks ? 0 : 1,
+              ),
+            );
+          }
         },
         child: Row(
           children: [
@@ -262,37 +355,63 @@ class StatusBar extends StatelessWidget {
     return Consumer2<DeviceState, AdbStateProvider>(
       builder: (context, deviceState, adbState, _) {
         final l10n = AppLocalizations.of(context);
+        final isAndroid = Platform.isAndroid;
         return Container(
-          height: 24,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          decoration: BoxDecoration(
-            color: Theme.of(context).colorScheme.surfaceContainerLowest,
-            border: Border(
-              top: BorderSide(
-                color: Theme.of(context).colorScheme.outlineVariant,
-                width: 1,
-              ),
-              left: BorderSide(
-                color: Theme.of(context).colorScheme.outlineVariant,
-                width: 1,
-              ),
-            ),
+          height: transparentHeader ? 40 : (isAndroid ? 40 : 24),
+          padding: EdgeInsets.symmetric(
+            horizontal: transparentHeader ? 14 : (isAndroid ? 12 : 8),
           ),
+          decoration: transparentHeader
+              ? null
+              : BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerLowest,
+                  border: Border(
+                    top: BorderSide(
+                      color: Theme.of(context).colorScheme.outlineVariant,
+                      width: 1,
+                    ),
+                    left: BorderSide(
+                      color: Theme.of(context).colorScheme.outlineVariant,
+                      width: 1,
+                    ),
+                  ),
+                ),
           child: Row(
             children: [
               // Left side
               _buildConnectionStatus(context, adbState, l10n),
               if (deviceState.isConnected) ...[
-                _buildDeviceInfo(context, deviceState, l10n),
-                _buildBatteryStatus(context, deviceState, l10n),
-                _buildStorageStatus(context, deviceState, l10n),
-                _buildRefreshButton(l10n),
+                Expanded(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: _buildDeviceInfo(context, deviceState, l10n),
+                  ),
+                ),
+                if (!transparentHeader) ...[
+                  _buildBatteryStatus(context, deviceState, l10n),
+                  _buildStorageStatus(context, deviceState, l10n),
+                  _buildRefreshButton(l10n),
+                ],
               ] else ...[
                 const SizedBox(width: 8),
-                Text(l10n.noDeviceConnected),
+                Expanded(
+                  child: Text(
+                    l10n.noDeviceConnected,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: isAndroid
+                        ? TextStyle(
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
+                            fontSize: 12,
+                          )
+                        : null,
+                  ),
+                ),
               ],
+              const SizedBox(width: 8),
               // Right side
-              const Spacer(),
               Consumer<TaskState>(
                 builder: (context, taskState, _) =>
                     _buildTaskStatus(context, taskState, l10n),
@@ -345,7 +464,12 @@ class _DeviceSwitcherLabelState extends State<_DeviceSwitcherLabel>
     final adb = context.watch<AdbStateProvider>();
     final device = context.watch<DeviceState>();
     final devices = adb.availableDevices;
-    final anyWireless = devices.any((e) => e.isWireless);
+    final anyWireless = devices.any((e) {
+      final isUsbBridge = Platform.isAndroid &&
+          (e.serial == AndroidService.activeUsbBridgeAddress ||
+              e.serial.startsWith('127.0.0.1:'));
+      return e.isWireless && !isUsbBridge;
+    });
     final current = device.isConnected &&
             devices.any((e) => e.serial == device.deviceSerial)
         ? device.deviceSerial
@@ -354,7 +478,9 @@ class _DeviceSwitcherLabelState extends State<_DeviceSwitcherLabel>
     // Menu width is hardcoded because Flutter's MenuAnchor doesn't support
     // intrinsic width calculation well, and using LayoutBuilder causes issues
     // with menu positioning. The values accommodate typical device serials.
-    final menuWidth = anyWireless ? 400.0 : 360.0;
+    final maxAllowedWidth = MediaQuery.sizeOf(context).width - 24;
+    final menuWidth =
+        (anyWireless ? 400.0 : 360.0).clamp(240.0, maxAllowedWidth);
     List<Widget> buildMenuItems() {
       final l10n = AppLocalizations.of(context);
       final header = <Widget>[
@@ -395,13 +521,18 @@ class _DeviceSwitcherLabelState extends State<_DeviceSwitcherLabel>
           final entry = mapEntry.value;
           final serial = entry.serial;
           final isCurrent = serial == current;
-          final isWireless = entry.isWireless;
+          final isUsbBridge = Platform.isAndroid &&
+              (serial == AndroidService.activeUsbBridgeAddress ||
+                  serial.startsWith('127.0.0.1:'));
+          final isWireless = entry.isWireless && !isUsbBridge;
           final isReady = entry.state == signals.AdbBriefState.device;
           final titleText = (entry.name != null && entry.name!.isNotEmpty)
               ? entry.name!
-              : serial;
+              : (isUsbBridge ? 'USB' : serial);
+          final displaySerial =
+              isUsbBridge ? (entry.trueSerial ?? 'USB') : serial;
           final subtitle = StringBuffer()
-            ..write(serial)
+            ..write(displaySerial)
             ..write(isWireless && entry.trueSerial != null
                 ? ' • ${entry.trueSerial}'
                 : '')
@@ -522,7 +653,12 @@ class _DeviceSwitcherLabelState extends State<_DeviceSwitcherLabel>
               child: InkWell(
                 splashFactory: InkSplash.splashFactory,
                 onTap: () {
-                  controller.isOpen ? controller.close() : controller.open();
+                  if (Platform.isAndroid ||
+                      MediaQuery.sizeOf(context).width < 680) {
+                    _showTopDeviceSheet(context);
+                  } else {
+                    controller.isOpen ? controller.close() : controller.open();
+                  }
                 },
                 child: Padding(
                   padding: const EdgeInsets.only(left: 4),
@@ -554,6 +690,267 @@ class _DeviceSwitcherLabelState extends State<_DeviceSwitcherLabel>
         ),
       ),
     );
+  }
+
+  void _showTopDeviceSheet(BuildContext context) {
+    final adb = context.read<AdbStateProvider>();
+    final device = context.read<DeviceState>();
+    final devices = adb.availableDevices;
+    final current = device.isConnected &&
+            devices.any((e) => e.serial == device.deviceSerial)
+        ? device.deviceSerial
+        : null;
+    final l10n = AppLocalizations.of(context);
+
+    showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
+      barrierColor: Colors.black54,
+      transitionDuration: const Duration(milliseconds: 220),
+      pageBuilder: (dialogContext, animation, secondaryAnimation) {
+        final theme = Theme.of(dialogContext);
+        final colors = theme.colorScheme;
+        return Align(
+          alignment: Alignment.topCenter,
+          child: Material(
+            color: colors.surfaceContainerLow,
+            borderRadius: const BorderRadius.vertical(
+              bottom: Radius.circular(24),
+            ),
+            elevation: 8,
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            l10n.diagnosticsDevices,
+                            style: theme.textTheme.titleMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close),
+                          onPressed: () => Navigator.of(dialogContext).pop(),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 8),
+                    if (devices.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        child: Text(
+                          l10n.noDeviceConnected,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      )
+                    else
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 280),
+                        child: ListView.builder(
+                          shrinkWrap: true,
+                          itemCount: devices.length,
+                          itemBuilder: (_, index) {
+                            final entry = devices[index];
+                            final serial = entry.serial;
+                            final isCurrent = serial == current;
+                            final isUsbBridge = Platform.isAndroid &&
+                                (serial ==
+                                        AndroidService.activeUsbBridgeAddress ||
+                                    serial.startsWith('127.0.0.1:'));
+                            final isWireless = entry.isWireless && !isUsbBridge;
+                            final isReady =
+                                entry.state == signals.AdbBriefState.device;
+                            final titleText = (entry.name != null &&
+                                    entry.name!.isNotEmpty)
+                                ? entry.name!
+                                : (isUsbBridge ? 'USB' : serial);
+                            final subtitleText = isUsbBridge
+                                ? '${entry.trueSerial ?? 'USB'} • ${l10n.settingsConnectionUsb}'
+                                : '$serial • ${isWireless ? l10n.settingsConnectionWireless : l10n.settingsConnectionUsb}';
+                            return ListTile(
+                              dense: true,
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              selected: isCurrent,
+                              leading: Icon(
+                                isWireless ? Icons.wifi_tethering : Icons.usb,
+                                color: isCurrent ? colors.primary : null,
+                              ),
+                              title: Text(titleText),
+                              subtitle: Text(subtitleText),
+                              trailing: isCurrent
+                                  ? Icon(Icons.check, color: colors.primary)
+                                  : null,
+                              onTap: !isReady
+                                  ? null
+                                  : () {
+                                      if (serial != current) {
+                                        signals.AdbRequest(
+                                          command: signals.AdbCommandConnectTo(
+                                              value: serial),
+                                          commandKey: 'select-device',
+                                        ).sendSignalToRust();
+                                      }
+                                      Navigator.of(dialogContext).pop();
+                                    },
+                            );
+                          },
+                        ),
+                      ),
+                    const SizedBox(height: 8),
+                    FilledButton.tonalIcon(
+                      onPressed: () {
+                        Navigator.of(dialogContext).pop();
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => Scaffold(
+                              appBar: AppBar(
+                                title: const Text('Подключение к устройству'),
+                              ),
+                              body: const SafeArea(
+                                top: false,
+                                child: ClipRect(
+                                  child: NoDeviceConnectedIndicator(),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.add),
+                      label: const Text('Добавить устройство'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+      transitionBuilder: (_, animation, __, child) {
+        final offset = Tween<Offset>(
+          begin: const Offset(0, -1),
+          end: Offset.zero,
+        ).animate(CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+        ));
+        return SlideTransition(position: offset, child: child);
+      },
+    );
+  }
+
+  void _showAddDeviceDialog(BuildContext context) {
+    final ipCtrl = TextEditingController();
+    final portCtrl = TextEditingController(text: '5555');
+    showDialog<void>(
+      context: context,
+      builder: (ctx) {
+        bool busy = false;
+        String? err;
+        return StatefulBuilder(
+          builder: (c, setSt) => AlertDialog(
+            title: const Text('Добавить устройство'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: ipCtrl,
+                        keyboardType: TextInputType.url,
+                        decoration: const InputDecoration(
+                          labelText: 'IP-адрес',
+                          hintText: '192.168.1.50',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    SizedBox(
+                      width: 92,
+                      child: TextField(
+                        controller: portCtrl,
+                        keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(
+                          labelText: 'Порт',
+                          hintText: '5555',
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (err != null) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    err!,
+                    style: Theme.of(c).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(c).colorScheme.error,
+                        ),
+                  ),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: busy ? null : () => Navigator.of(c).pop(),
+                child: Text(AppLocalizations.of(c).commonCancel),
+              ),
+              FilledButton(
+                onPressed: busy
+                    ? null
+                    : () async {
+                        final ip = ipCtrl.text.trim();
+                        final port = portCtrl.text.trim();
+                        if (ip.isEmpty) return;
+                        final target = '$ip:${port.isEmpty ? '5555' : port}';
+                        setSt(() {
+                          busy = true;
+                          err = null;
+                        });
+                        final res = await AndroidService.connectAdb(target);
+                        if (!c.mounted) return;
+                        if (res['success'] == true ||
+                            (res['output']?.toString() ?? '')
+                                .contains('connected')) {
+                          signals.AdbRequest(
+                            command: signals.AdbCommandConnectTo(value: target),
+                            commandKey: 'add_device_connect',
+                          ).sendSignalToRust();
+                          Navigator.of(c).pop();
+                        } else {
+                          setSt(() {
+                            busy = false;
+                            err = res['output']?.toString() ??
+                                res['error']?.toString() ??
+                                'Не удалось подключиться';
+                          });
+                        }
+                      },
+                child: const Text('Подключить'),
+              ),
+            ],
+          ),
+        );
+      },
+    ).whenComplete(() {
+      ipCtrl.dispose();
+      portCtrl.dispose();
+    });
   }
 }
 

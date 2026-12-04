@@ -1,4 +1,5 @@
 mod cli;
+pub(crate) mod dns_proxy;
 mod files;
 mod storage;
 

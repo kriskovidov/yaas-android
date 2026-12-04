@@ -215,6 +215,9 @@ class AppState extends ChangeNotifier {
     );
     notifyListeners();
   }
+
+  /// Optional back-button interceptor registered by the active screen.
+  bool Function()? onBackPressed;
 }
 
 class CoreVersionInfo {

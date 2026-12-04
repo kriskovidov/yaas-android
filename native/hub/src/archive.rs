@@ -16,12 +16,61 @@ use crate::utils::resolve_binary_path;
 /// Cached 7-Zip binary path. Re-resolved if missing or if the cached path no longer exists.
 static SEVENZ_PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
 
+#[cfg(target_os = "android")]
+fn bundled_android_7z_path() -> Result<Option<PathBuf>> {
+    if let Some(native_dir) = crate::utils::get_android_native_lib_dir() {
+        let p = native_dir.join("lib7zz.so");
+        if p.is_file() {
+            return Ok(Some(p));
+        }
+    }
+
+    if let Ok(maps) = std::fs::read_to_string("/proc/self/maps") {
+        for line in maps.lines() {
+            let Some(mapped_path) = line.split_whitespace().last() else {
+                continue;
+            };
+
+            if mapped_path.ends_with("/lib7zz.so") {
+                let path = PathBuf::from(mapped_path);
+                if path.is_file() {
+                    return Ok(Some(path));
+                }
+            }
+        }
+    }
+
+    let fallback_paths = [
+        PathBuf::from("/data/data/com.yaas.android/lib/lib7zz.so"),
+        PathBuf::from("/data/user/0/com.yaas.android/lib/lib7zz.so"),
+        PathBuf::from("/data/app/lib/lib7zz.so"),
+    ];
+
+    for path in fallback_paths {
+        if path.is_file() {
+            return Ok(Some(path));
+        }
+    }
+
+    Ok(None)
+}
+
 #[instrument(level = "debug", err)]
 fn resolve_7z_path() -> Result<PathBuf> {
+    #[cfg(target_os = "android")]
+    {
+        if let Ok(Some(path)) = bundled_android_7z_path() {
+            debug!(path = %path.display(), "Resolved bundled 7-Zip library from jniLibs");
+            return Ok(path);
+        }
+    }
+
     #[cfg(target_os = "windows")]
     const CANDIDATES: &[&str] = &["7za", "7z", "7zz"];
     #[cfg(target_os = "linux")]
     const CANDIDATES: &[&str] = &["7zzs", "7zz", "7za", "7z"];
+    #[cfg(target_os = "android")]
+    const CANDIDATES: &[&str] = &["7zz", "7zzs", "7za", "7z"];
     #[cfg(target_os = "macos")]
     const CANDIDATES: &[&str] = &["7zz", "7za", "7z"];
 

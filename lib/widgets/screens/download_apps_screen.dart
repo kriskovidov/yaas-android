@@ -974,11 +974,13 @@ class _DownloadAppsScreenState extends State<DownloadAppsScreen> {
 
         final showHeaderActions =
             hasDownloader && !showDownloaderInit && !showDownloaderError;
+        final isCompact = MediaQuery.sizeOf(context).width < 680;
         return PageScaffold(
           title: l10n.availableApps,
           actions: [
             if (showHeaderActions) ...[
-              if (!_showOnlySelected) Expanded(child: _buildSearchButton()),
+              if (!isCompact && !_showOnlySelected)
+                Expanded(child: _buildSearchButton()),
               if (_showCheckboxes) _buildFilterButton(),
               IconButton(
                 icon: Icon(
@@ -997,6 +999,7 @@ class _DownloadAppsScreenState extends State<DownloadAppsScreen> {
                 onPressed: _toggleCheckboxVisibility,
               ),
               _buildPopularityRangeButton(),
+              if (isCompact) const Spacer(),
               _buildSortButton(isSearchMode: _searchQuery.isNotEmpty),
               IconButton(
                 icon: const Icon(Icons.refresh),
@@ -1006,6 +1009,12 @@ class _DownloadAppsScreenState extends State<DownloadAppsScreen> {
               ),
             ],
           ],
+          headerBottom: isCompact && showHeaderActions && !_showOnlySelected
+              ? Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: _buildSearchButton(),
+                )
+              : null,
           body: Column(
             children: [
               if (cloudAppsState.isLoading) const LinearProgressIndicator(),
@@ -1192,42 +1201,75 @@ class _DownloadAppsScreenState extends State<DownloadAppsScreen> {
     SettingsState settingsState,
   ) {
     final l10n = AppLocalizations.of(context);
+    final isCompact = MediaQuery.sizeOf(context).width < 680;
+    final installButton = FilledButton(
+      onPressed: () async {
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => const DownloaderSetupDialog(),
+        );
+      },
+      child: Text(l10n.installDownloaderConfigFromUrl),
+    );
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12.0),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Icon(Icons.cloud_download),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
+        child: isCompact
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Icon(Icons.cloud_download),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              l10n.downloaderConfigNotConfiguredTitle,
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              l10n.downloaderConfigNotConfiguredDesc,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  installButton,
+                ],
+              )
+            : Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    l10n.downloaderConfigNotConfiguredTitle,
-                    style: Theme.of(context).textTheme.titleMedium,
+                  const Icon(Icons.cloud_download),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          l10n.downloaderConfigNotConfiguredTitle,
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          l10n.downloaderConfigNotConfiguredDesc,
+                          style: Theme.of(context).textTheme.bodyMedium,
+                        ),
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    l10n.downloaderConfigNotConfiguredDesc,
-                    style: Theme.of(context).textTheme.bodyMedium,
-                  ),
+                  const SizedBox(width: 12),
+                  installButton,
                 ],
               ),
-            ),
-            const SizedBox(width: 12),
-            FilledButton(
-              onPressed: () async {
-                await showDialog<void>(
-                  context: context,
-                  builder: (ctx) => const DownloaderSetupDialog(),
-                );
-              },
-              child: Text(l10n.installDownloaderConfigFromUrl),
-            ),
-          ],
-        ),
       ),
     );
   }
